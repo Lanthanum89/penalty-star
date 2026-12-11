@@ -1,5 +1,5 @@
 // Network first, so updates arrive straight away; cache as the offline fallback.
-const CACHE = 'penalty-star-v2';
+const CACHE = 'penalty-star-v3';
 const FILES = ['./', 'index.html', 'style.css', 'game.js',
   'https://cdn.jsdelivr.net/npm/babylonjs@9.37.2/babylon.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 

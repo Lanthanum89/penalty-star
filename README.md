@@ -1,6 +1,6 @@
 # Penalty Star
 
-A tap-to-shoot penalty game for young children. Five shots, a friendly keeper, lots of confetti.
+A penalty game for young children. A target sweeps across the goal: tap to shoot where it is. Corners are harder to save.
 
 Built with Babylon.js 9.37.2 (loaded from jsDelivr), no build step. Installable as a PWA; after the first visit it works offline.
 
@@ -10,7 +10,7 @@ Built with Babylon.js 9.37.2 (loaded from jsDelivr), no build step. Installable 
 
 ## Make it easier or harder
 
-Change `SAVE_CHANCE` at the top of `game.js` (0 = always scores).
+Change `AIM_SPEED`, `SPEED_UP`, `SAVE_MIDDLE` and `SAVE_CORNER` at the top of `game.js`. Lower is easier.
 
 ## Deploy
 

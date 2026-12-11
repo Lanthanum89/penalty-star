@@ -1,7 +1,11 @@
 'use strict';
 
 const SHOTS = 5;
-const SAVE_CHANCE = 0.25; // lower = easier
+// Difficulty: lower numbers are easier.
+const AIM_SPEED = 1.7;      // how fast the target moves
+const SPEED_UP = 0.2;       // extra speed after each goal
+const SAVE_MIDDLE = 0.9;    // chance of a save if you shoot straight down the middle
+const SAVE_CORNER = 0.2;    // chance of a save if you shoot right into a corner
 
 const GOAL = { half: 3.5, height: 3, z: 10 };
 const BALL_START = { x: 0, y: 0.38, z: 0 };
@@ -141,15 +145,32 @@ leather.emissiveColor = new B.Color3(0.2, 0.2, 0.2);
 leather.specularColor = B.Color3.Black();
 ball.material = leather;
 
+// --- Aiming target ---
+const aim = new B.TransformNode('aim', scene);
+const ringPaint = new B.StandardMaterial('ringPaint', scene);
+ringPaint.emissiveColor = B.Color3.FromHexString('#ffe033');
+ringPaint.disableLighting = true;
+const ring = B.MeshBuilder.CreateTorus('ring', { diameter: 0.8, thickness: 0.13, tessellation: 40 }, scene);
+ring.rotation.x = Math.PI / 2;
+const dot = B.MeshBuilder.CreateSphere('dot', { diameter: 0.2 }, scene);
+for (const part of [ring, dot]) {
+  part.material = ringPaint;
+  part.parent = aim;
+  part.renderingGroupId = 1; // always drawn in front of the keeper
+}
+
+// Goes steadily from -1 to 1 and back again.
+const zigzag = (p) => Math.asin(Math.sin(p)) * 2 / Math.PI;
+
 // --- Game state ---
-let state, results, shot, timer, lastSaved;
+let state, results, shot, timer, savesInARow, sweep;
 const confetti = [];
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 const lerp = (a, b, t) => a + (b - a) * t;
 
 function newGame() {
   results = [];
-  lastSaved = false;
+  savesInARow = 0;
   ui.over.hidden = true;
   nextShot();
 }
@@ -158,12 +179,15 @@ function nextShot() {
   state = 'aim';
   timer = 0;
   shot = null;
+  sweep = { x: Math.random() * 6, y: Math.random() * 6 }; // start somewhere new each time
+  aim.setEnabled(true);
+  moveAim();
   ball.position.set(BALL_START.x, BALL_START.y, BALL_START.z);
   ball.rotation.set(0, 0, 0);
   keeper.position.set(KEEPER_HOME.x, KEEPER_HOME.y, KEEPER_HOME.z);
   keeper.rotation.z = 0;
   ui.message.textContent = '';
-  ui.hint.textContent = '👆 Tap the goal!';
+  ui.hint.textContent = '👆 Tap to shoot!';
   showStars();
 }
 
@@ -172,32 +196,61 @@ function showStars() {
     `<span>${results[i] === 'goal' ? '⭐' : results[i] ? '❌' : '⚪'}</span>`).join('');
 }
 
-// x and y are where the player aimed, on the flat face of the goal.
-function shoot(x, y) {
-  // Near misses are nudged into the goal; only a very wild tap goes wide.
-  const wide = Math.abs(x) > GOAL.half + 0.6 || y > GOAL.height + 1.2;
-  const target = wide
-    ? { x: clamp(x, -6, 6), y: clamp(y, 0.4, 6), z: GOAL.z + 1 }
-    : { x: clamp(x, -GOAL.half + 0.5, GOAL.half - 0.5), y: clamp(y, 0.45, GOAL.height - 0.45), z: GOAL.z };
+function moveAim() {
+  const goals = results.filter((r) => r === 'goal').length;
+  const speed = AIM_SPEED + goals * SPEED_UP;
+  // The target strays a little past the posts and bar, so it is possible to miss.
+  aim.position.set(
+    zigzag(sweep.x + timer * speed) * (GOAL.half + 0.4),
+    1.75 + zigzag(sweep.y + timer * speed * 1.37) * 1.45,
+    GOAL.z - 0.7
+  );
+  // Point the target at the spot on the goal line that the camera sees behind it.
+  const depth = (GOAL.z - camera.position.z) / (aim.position.z - camera.position.z);
+  return {
+    x: camera.position.x + (aim.position.x - camera.position.x) * depth,
+    y: camera.position.y + (aim.position.y - camera.position.y) * depth,
+  };
+}
 
-  // Never save twice in a row, so there is always a goal coming soon.
-  const saved = !wide && !lastSaved && Math.random() < SAVE_CHANCE;
-  lastSaved = saved;
+// x and y are where the ball is heading, on the face of the goal.
+function shoot(x, y) {
+  const wide = Math.abs(x) > GOAL.half || y > GOAL.height;
+  const target = wide
+    ? { x: clamp(x * 1.1, -6, 6), y: clamp(y + 0.2, 0.4, 6), z: GOAL.z + 1 }
+    : { x, y: Math.max(y, 0.4), z: GOAL.z };
+
+  // The closer to a corner, the harder it is to save.
+  const side = Math.min(Math.abs(x) / GOAL.half, 1);
+  const high = clamp((y - 1) / (GOAL.height - 1), 0, 1);
+  const corner = clamp(side * 0.85 + high * 0.35, 0, 1);
+  // Never three saves in a row, so nobody gets too fed up.
+  const saved = !wide && savesInARow < 2 && Math.random() < lerp(SAVE_MIDDLE, SAVE_CORNER, corner);
+  savesInARow = saved ? savesInARow + 1 : 0;
 
   let dive;
   if (saved) {
     target.z = KEEPER_HOME.z - 0.5;
-    dive = { x: target.x * 0.8, y: clamp(target.y, 0.9, 2) };
+    dive = { x: target.x * 0.8, y: clamp(target.y, 0.9, 2.2) };
   } else {
-    const side = target.x < 0 ? 1 : -1; // the keeper guesses the wrong way
-    dive = { x: side * (1.5 + Math.random()), y: 0.9 + Math.random() * 0.8 };
+    // A central shot sneaks past as the keeper dives away; otherwise they go the wrong way.
+    const away = target.x < 0 ? 1 : -1;
+    dive = { x: away * (1.8 + Math.random() * 0.8), y: 0.9 + Math.random() * 0.8 };
   }
 
   shot = { target, dive, from: { x: keeper.position.x }, outcome: wide ? 'miss' : saved ? 'save' : 'goal' };
   state = 'flying';
   timer = 0;
+  aim.setEnabled(false);
   ui.hint.textContent = '';
   sound('kick');
+}
+
+// Shoot at wherever the target is right now.
+function kick() {
+  if (state !== 'aim' || timer < 0.35) return; // ignore accidental double taps
+  const { x, y } = moveAim();
+  shoot(x, y);
 }
 
 function finishShot() {
@@ -271,25 +324,12 @@ function proceed() {
   }
 }
 
-canvas.addEventListener('pointerdown', (e) => {
-  if (state !== 'aim') return proceed();
-  // Follow the tap from the camera to the face of the goal.
-  const rect = canvas.getBoundingClientRect();
-  const scaleX = engine.getRenderWidth() * engine.getHardwareScalingLevel() / rect.width;
-  const scaleY = engine.getRenderHeight() * engine.getHardwareScalingLevel() / rect.height;
-  const ray = scene.createPickingRay((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY, B.Matrix.Identity(), camera);
-  const t = (GOAL.z - ray.origin.z) / ray.direction.z;
-  const x = ray.origin.x + ray.direction.x * t;
-  const y = ray.origin.y + ray.direction.y * t;
-  if (y > -1.2) shoot(x, y); // taps down by the ball are ignored
-});
+canvas.addEventListener('pointerdown', () => (state === 'aim' ? kick() : proceed()));
 
-// Keyboard: left / up / right to shoot, space to carry on.
 addEventListener('keydown', (e) => {
-  if (e.repeat) return;
-  const aims = { ArrowLeft: [-2.5, 1.2], ArrowUp: [0, 2.4], ArrowRight: [2.5, 1.2] };
-  if (state === 'aim' && aims[e.key]) shoot(...aims[e.key]);
-  else if (state !== 'aim' && (e.key === ' ' || e.key === 'Enter')) proceed();
+  if (e.repeat || (e.key !== ' ' && e.key !== 'Enter')) return;
+  if (state === 'aim') kick();
+  else proceed();
 });
 
 // --- Update ---
@@ -297,6 +337,7 @@ function update(dt) {
   timer += dt;
   if (state === 'aim') {
     keeper.position.x = Math.sin(timer * 2) * 0.8;
+    moveAim();
   } else if (state === 'flying') {
     const t = Math.min(timer / 0.75, 1);
     ball.position.set(
