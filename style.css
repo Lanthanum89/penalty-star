@@ -1,0 +1,49 @@
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #4cb7f5;
+  font-family: "Comic Sans MS", "Chalkboard SE", ui-rounded, system-ui, sans-serif;
+  font-weight: 900;
+  user-select: none;
+  -webkit-user-select: none;
+}
+canvas { width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+
+#stars, #message, #hint, #over {
+  position: fixed;
+  left: 0;
+  right: 0;
+  text-align: center;
+  color: #fff;
+  pointer-events: none;
+  text-shadow: 0 3px 0 #1b3a57, 3px 0 0 #1b3a57, -3px 0 0 #1b3a57, 0 -3px 0 #1b3a57, 0 5px 8px rgba(0, 0, 0, 0.4);
+}
+#stars { top: calc(14px + env(safe-area-inset-top)); display: flex; justify-content: center; gap: 12px; font-size: 36px; }
+#stars span { width: 44px; }
+#message { top: 60%; font-size: clamp(48px, 15vmin, 110px); }
+#message.goal { color: #ffd43b; }
+#message:not(:empty) { animation: pop 0.35s ease-out; }
+#hint { bottom: calc(6% + env(safe-area-inset-bottom)); font-size: clamp(26px, 6vmin, 40px); }
+#over {
+  top: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3vmin;
+  background: rgba(20, 40, 70, 0.82);
+  font-size: clamp(26px, 6vmin, 40px);
+}
+#over[hidden] { display: none; }
+.trophy { font-size: 22vmin; }
+#verdict { color: #ffd43b; font-size: 1.5em; }
+
+@keyframes pop { from { transform: scale(0.2); } 70% { transform: scale(1.15); } to { transform: scale(1); } }
+
+/* Sideways: keep the hint clear of the ball. */
+@media (orientation: landscape) {
+  #hint { bottom: auto; top: 60%; }
+  #message { top: 55%; }
+}

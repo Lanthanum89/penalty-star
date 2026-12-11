@@ -1,33 +1,156 @@
 'use strict';
 
-// Everything is drawn in a fixed 400 x 640 space, then scaled to fit the screen.
-const W = 400, H = 640;
-const GOAL = { left: 45, right: 355, top: 150, bottom: 330 };
-const SPOT = { x: 200, y: 535 };
-const KEEPER_HOME = { x: 200, y: 275 };
 const SHOTS = 5;
 const SAVE_CHANCE = 0.25; // lower = easier
 
+const GOAL = { half: 3.5, height: 3, z: 10 };
+const BALL_START = { x: 0, y: 0.38, z: 0 };
+
 const canvas = document.getElementById('game');
-const ctx = canvas.getContext('2d');
+const ui = Object.fromEntries(
+  ['stars', 'message', 'hint', 'over', 'verdict', 'score', 'again'].map((id) => [id, document.getElementById(id)])
+);
 
-let state, results, ball, keeper, shot, timer, confetti = [], lastSaved = false;
-
-function resize() {
-  const scale = Math.min(innerWidth / W, innerHeight / H);
-  const dpr = window.devicePixelRatio || 1;
-  canvas.style.width = W * scale + 'px';
-  canvas.style.height = H * scale + 'px';
-  canvas.width = Math.round(W * scale * dpr);
-  canvas.height = Math.round(H * scale * dpr);
-  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+if (!window.BABYLON) {
+  ui.hint.textContent = 'Connect to the internet and try again';
+  throw new Error('Babylon.js did not load');
 }
-addEventListener('resize', resize);
+
+const B = BABYLON;
+const engine = new B.Engine(canvas, true, { adaptToDeviceRatio: true });
+const scene = new B.Scene(engine);
+scene.clearColor = B.Color4.FromHexString('#4cb7f5ff');
+
+const camera = new B.FreeCamera('camera', new B.Vector3(0, 3.4, -6.5), scene);
+camera.setTarget(new B.Vector3(0, 0.9, 7));
+
+const sky = new B.HemisphericLight('sky', new B.Vector3(0, 1, 0), scene);
+sky.intensity = 0.75;
+sky.groundColor = new B.Color3(0.35, 0.4, 0.35);
+const sun = new B.DirectionalLight('sun', new B.Vector3(-0.4, -1, 0.6), scene);
+sun.intensity = 0.55;
+
+const materials = {};
+function paint(hex) {
+  if (!materials[hex]) {
+    const m = new B.StandardMaterial(hex, scene);
+    m.diffuseColor = B.Color3.FromHexString(hex);
+    m.specularColor = B.Color3.Black();
+    materials[hex] = m;
+  }
+  return materials[hex];
+}
+
+function place(mesh, x, y, z, hex, parent) {
+  mesh.position.set(x, y, z);
+  if (hex) mesh.material = paint(hex);
+  if (parent) mesh.parent = parent;
+  return mesh;
+}
+const box = (w, h, d, x, y, z, hex) =>
+  place(B.MeshBuilder.CreateBox('box', { width: w, height: h, depth: d }, scene), x, y, z, hex);
+const sphere = (size, x, y, z, hex, parent) =>
+  place(B.MeshBuilder.CreateSphere('sphere', { diameter: size, segments: 16 }, scene), x, y, z, hex, parent);
+function limb(from, to, radius, hex, parent) {
+  const mesh = B.MeshBuilder.CreateCapsule('limb', {
+    radius,
+    height: B.Vector3.Distance(from, to) + radius * 2,
+  }, scene);
+  const dir = to.subtract(from).normalize();
+  mesh.rotationQuaternion = B.Quaternion.FromUnitVectorsToRef(B.Vector3.Up(), dir, new B.Quaternion());
+  const mid = from.add(to).scale(0.5);
+  return place(mesh, mid.x, mid.y, mid.z, hex, parent);
+}
+
+// --- Pitch ---
+for (let i = 0; i < 16; i++) box(60, 0.1, 3, 0, -0.05, -15 + i * 3, i % 2 ? '#37b24d' : '#2f9e44');
+box(60, 0.02, 0.12, 0, 0.01, GOAL.z, '#ffffff');
+place(B.MeshBuilder.CreateDisc('spot', { radius: 0.18 }, scene), 0, 0.02, 0, '#ffffff').rotation.x = Math.PI / 2;
+
+// --- Goal and net ---
+function post(from, to) { limb(from, to, 0.11, '#ffffff'); }
+const { half, height, z } = GOAL;
+post(new B.Vector3(-half, 0, z), new B.Vector3(-half, height, z));
+post(new B.Vector3(half, 0, z), new B.Vector3(half, height, z));
+post(new B.Vector3(-half, height, z), new B.Vector3(half, height, z));
+
+const net = [];
+const back = z + 1.4;
+for (let x = -half; x <= half + 0.01; x += 0.35) {
+  net.push([new B.Vector3(x, 0, back), new B.Vector3(x, height, back), new B.Vector3(x, height, z)]);
+}
+for (let y = 0; y <= height + 0.01; y += 0.3) {
+  net.push([new B.Vector3(-half, y, z), new B.Vector3(-half, y, back), new B.Vector3(half, y, back), new B.Vector3(half, y, z)]);
+}
+const netMesh = B.MeshBuilder.CreateLineSystem('net', { lines: net }, scene);
+netMesh.color = B.Color3.White();
+netMesh.alpha = 0.55;
+
+// --- Crowd ---
+const shirts = ['#ffd43b', '#ff8787', '#74c0fc', '#f8f9fa', '#b197fc'];
+const fans = [];
+const heads = shirts.map((hex) => {
+  const head = sphere(0.7, 0, -10, 0, hex);
+  head.isVisible = false;
+  return head;
+});
+for (let row = 0; row < 6; row++) {
+  box(40, 0.75, 1, 0, 0.35 + row * 0.7, 15 + row, '#34495e');
+  for (let col = 0; col < 44; col++) {
+    const fan = heads[(col * 3 + row) % heads.length].createInstance('fan');
+    fan.position.set(-19 + col * 0.9 + (row % 2) * 0.45, 1.05 + row * 0.7, 15 + row);
+    fans.push({ mesh: fan, y: fan.position.y, offset: col + row });
+  }
+}
+
+// --- Keeper ---
+const keeper = new B.TransformNode('keeper', scene);
+const v = (x, y) => new B.Vector3(x, y, 0);
+limb(v(-0.22, -0.3), v(-0.35, -1.05), 0.16, '#212529', keeper);
+limb(v(0.22, -0.3), v(0.35, -1.05), 0.16, '#212529', keeper);
+limb(v(0, -0.2), v(0, 0.35), 0.38, '#ff922b', keeper);
+limb(v(-0.3, 0.3), v(-0.85, 0.75), 0.13, '#ff922b', keeper);
+limb(v(0.3, 0.3), v(0.85, 0.75), 0.13, '#ff922b', keeper);
+sphere(0.34, -0.92, 0.82, 0, '#ffffff', keeper);
+sphere(0.34, 0.92, 0.82, 0, '#ffffff', keeper);
+sphere(0.62, 0, 0.98, 0, '#f1c27d', keeper);
+sphere(0.6, 0, 1.12, 0.06, '#5c3d2e', keeper);
+sphere(0.09, -0.12, 1.0, -0.3, '#212529', keeper);
+sphere(0.09, 0.12, 1.0, -0.3, '#212529', keeper);
+limb(new B.Vector3(-0.09, 0.82, -0.3), new B.Vector3(0.09, 0.82, -0.3), 0.025, '#212529', keeper);
+const KEEPER_HOME = { x: 0, y: 1.2, z: GOAL.z - 0.3 };
+
+// --- Ball ---
+const ball = sphere(0.76, 0, 0, 0);
+const skin = new B.DynamicTexture('skin', { width: 512, height: 256 }, scene);
+const pen = skin.getContext();
+pen.fillStyle = '#ffffff';
+pen.fillRect(0, 0, 512, 256);
+pen.fillStyle = '#212529';
+for (const [row, y] of [45, 128, 211].entries()) {
+  for (let i = 0; i < 5; i++) {
+    pen.beginPath();
+    pen.ellipse(i * 102.4 + (row % 2) * 51 + 26, y, 24, 22, 0, 0, Math.PI * 2);
+    pen.fill();
+  }
+}
+skin.update();
+const leather = new B.StandardMaterial('leather', scene);
+leather.diffuseTexture = skin;
+leather.emissiveColor = new B.Color3(0.2, 0.2, 0.2);
+leather.specularColor = B.Color3.Black();
+ball.material = leather;
+
+// --- Game state ---
+let state, results, shot, timer, lastSaved;
+const confetti = [];
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+const lerp = (a, b, t) => a + (b - a) * t;
 
 function newGame() {
   results = [];
-  confetti = [];
   lastSaved = false;
+  ui.over.hidden = true;
   nextShot();
 }
 
@@ -35,19 +158,27 @@ function nextShot() {
   state = 'aim';
   timer = 0;
   shot = null;
-  ball = { x: SPOT.x, y: SPOT.y, r: 28, spin: 0 };
-  keeper = { x: KEEPER_HOME.x, y: KEEPER_HOME.y, tilt: 0 };
+  ball.position.set(BALL_START.x, BALL_START.y, BALL_START.z);
+  ball.rotation.set(0, 0, 0);
+  keeper.position.set(KEEPER_HOME.x, KEEPER_HOME.y, KEEPER_HOME.z);
+  keeper.rotation.z = 0;
+  ui.message.textContent = '';
+  ui.hint.textContent = '👆 Tap the goal!';
+  showStars();
 }
 
-const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-const lerp = (a, b, t) => a + (b - a) * t;
+function showStars() {
+  ui.stars.innerHTML = Array.from({ length: SHOTS }, (_, i) =>
+    `<span>${results[i] === 'goal' ? '⭐' : results[i] ? '❌' : '⚪'}</span>`).join('');
+}
 
+// x and y are where the player aimed, on the flat face of the goal.
 function shoot(x, y) {
   // Near misses are nudged into the goal; only a very wild tap goes wide.
-  const wide = x < GOAL.left - 25 || x > GOAL.right + 25 || y < GOAL.top - 55;
+  const wide = Math.abs(x) > GOAL.half + 0.6 || y > GOAL.height + 1.2;
   const target = wide
-    ? { x: clamp(x, 15, W - 15), y: clamp(y, 90, GOAL.bottom) }
-    : { x: clamp(x, GOAL.left + 20, GOAL.right - 20), y: clamp(y, GOAL.top + 20, GOAL.bottom - 18) };
+    ? { x: clamp(x, -6, 6), y: clamp(y, 0.4, 6), z: GOAL.z + 1 }
+    : { x: clamp(x, -GOAL.half + 0.5, GOAL.half - 0.5), y: clamp(y, 0.45, GOAL.height - 0.45), z: GOAL.z };
 
   // Never save twice in a row, so there is always a goal coming soon.
   const saved = !wide && !lastSaved && Math.random() < SAVE_CHANCE;
@@ -55,15 +186,17 @@ function shoot(x, y) {
 
   let dive;
   if (saved) {
-    dive = { x: target.x, y: clamp(target.y + 20, 195, 290) };
+    target.z = KEEPER_HOME.z - 0.5;
+    dive = { x: target.x * 0.8, y: clamp(target.y, 0.9, 2) };
   } else {
-    const side = target.x < 200 ? 1 : -1; // the keeper guesses the wrong way
-    dive = { x: 200 + side * (75 + Math.random() * 35), y: 225 + Math.random() * 60 };
+    const side = target.x < 0 ? 1 : -1; // the keeper guesses the wrong way
+    dive = { x: side * (1.5 + Math.random()), y: 0.9 + Math.random() * 0.8 };
   }
 
-  shot = { target, dive, outcome: wide ? 'miss' : saved ? 'save' : 'goal' };
+  shot = { target, dive, from: { x: keeper.position.x }, outcome: wide ? 'miss' : saved ? 'save' : 'goal' };
   state = 'flying';
   timer = 0;
+  ui.hint.textContent = '';
   sound('kick');
 }
 
@@ -71,20 +204,34 @@ function finishShot() {
   state = 'result';
   timer = 0;
   results.push(shot.outcome);
+  showStars();
+  ui.message.textContent = { goal: 'GOAL!', save: 'Saved!', miss: 'So close!' }[shot.outcome];
+  ui.message.className = shot.outcome;
   sound(shot.outcome);
-  if (shot.outcome === 'goal') burst(70);
+  if (shot.outcome === 'goal') burst(80);
+}
+
+function gameOver() {
+  state = 'over';
+  timer = 0;
+  const goals = results.filter((r) => r === 'goal').length;
+  ui.verdict.textContent = goals === SHOTS ? 'SUPERSTAR!' : goals >= 3 ? 'Brilliant!' : 'Great try!';
+  ui.score.textContent = `You scored ${goals} ${'⭐'.repeat(goals)}`;
+  ui.message.textContent = '';
+  ui.hint.textContent = '';
+  ui.over.hidden = false;
+  sound('goal');
 }
 
 function burst(n) {
-  const colours = ['#ffd43b', '#ff6b6b', '#4dabf7', '#ffffff', '#cc5de8', '#69db7c'];
   for (let i = 0; i < n; i++) {
+    const bit = box(0.2, 0.12, 0.02, 0, 2.2, GOAL.z - 1.5, ['#ffd43b', '#ff6b6b', '#4dabf7', '#ffffff', '#cc5de8'][i % 5]);
     confetti.push({
-      x: 200, y: 240,
-      vx: (Math.random() - 0.5) * 420,
-      vy: -Math.random() * 420 - 60,
-      c: colours[i % colours.length],
-      a: Math.random() * 6,
-      life: 1.8,
+      mesh: bit,
+      vx: (Math.random() - 0.5) * 8,
+      vy: Math.random() * 7 + 1,
+      vz: (Math.random() - 0.7) * 4,
+      life: 2,
     });
   }
 }
@@ -115,230 +262,97 @@ function sound(name) {
 }
 
 // --- Input ---
-function press(x, y) {
-  if (state === 'aim') {
-    if (y < 440) shoot(x, y);
-  } else if (state === 'result' && timer > 0.7) {
-    if (results.length >= SHOTS) {
-      state = 'over';
-      timer = 0;
-      burst(100);
-      sound('goal');
-    } else nextShot();
+function proceed() {
+  if (state === 'result' && timer > 0.7) {
+    if (results.length >= SHOTS) gameOver();
+    else nextShot();
   } else if (state === 'over' && timer > 1) {
     newGame();
   }
 }
+
 canvas.addEventListener('pointerdown', (e) => {
-  const box = canvas.getBoundingClientRect();
-  press((e.clientX - box.left) * W / box.width, (e.clientY - box.top) * H / box.height);
+  if (state !== 'aim') return proceed();
+  // Follow the tap from the camera to the face of the goal.
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = engine.getRenderWidth() * engine.getHardwareScalingLevel() / rect.width;
+  const scaleY = engine.getRenderHeight() * engine.getHardwareScalingLevel() / rect.height;
+  const ray = scene.createPickingRay((e.clientX - rect.left) * scaleX, (e.clientY - rect.top) * scaleY, B.Matrix.Identity(), camera);
+  const t = (GOAL.z - ray.origin.z) / ray.direction.z;
+  const x = ray.origin.x + ray.direction.x * t;
+  const y = ray.origin.y + ray.direction.y * t;
+  if (y > -1.2) shoot(x, y); // taps down by the ball are ignored
 });
+
 // Keyboard: left / up / right to shoot, space to carry on.
 addEventListener('keydown', (e) => {
   if (e.repeat) return;
-  const aims = { ArrowLeft: [85, 220], ArrowUp: [200, 180], ArrowRight: [315, 220] };
-  if (state === 'aim' && aims[e.key]) press(...aims[e.key]);
-  else if (state !== 'aim' && (e.key === ' ' || e.key === 'Enter')) press(0, 0);
+  const aims = { ArrowLeft: [-2.5, 1.2], ArrowUp: [0, 2.4], ArrowRight: [2.5, 1.2] };
+  if (state === 'aim' && aims[e.key]) shoot(...aims[e.key]);
+  else if (state !== 'aim' && (e.key === ' ' || e.key === 'Enter')) proceed();
 });
 
 // --- Update ---
 function update(dt) {
   timer += dt;
-  if (state === 'flying') {
-    const t = Math.min(timer / 0.65, 1);
-    ball.x = lerp(SPOT.x, shot.target.x, t);
-    ball.y = lerp(SPOT.y, shot.target.y, t) - Math.sin(t * Math.PI) * 35;
-    ball.r = lerp(28, 15, t);
-    ball.spin = t * 10;
-    const k = Math.min(timer / 0.5, 1);
-    keeper.x = lerp(KEEPER_HOME.x, shot.dive.x, k);
-    keeper.y = lerp(KEEPER_HOME.y, shot.dive.y, k);
-    keeper.tilt = clamp((shot.dive.x - 200) / 100, -1, 1) * k;
+  if (state === 'aim') {
+    keeper.position.x = Math.sin(timer * 2) * 0.8;
+  } else if (state === 'flying') {
+    const t = Math.min(timer / 0.75, 1);
+    ball.position.set(
+      lerp(BALL_START.x, shot.target.x, t),
+      lerp(BALL_START.y, shot.target.y, t) + Math.sin(t * Math.PI) * 0.7,
+      lerp(BALL_START.z, shot.target.z, t)
+    );
+    ball.rotation.x = t * 12;
+    const k = Math.min(timer / 0.6, 1);
+    keeper.position.x = lerp(shot.from.x, shot.dive.x, k);
+    keeper.position.y = lerp(KEEPER_HOME.y, shot.dive.y, k);
+    // Negative z rotation leans the keeper towards +x.
+    keeper.rotation.z = -clamp(shot.dive.x / 2, -1, 1) * 1.1 * k;
     if (t === 1) finishShot();
-  } else if (state === 'aim') {
-    keeper.x = 200 + Math.sin(timer * 2) * 35;
+  } else if (state === 'result') {
+    // The ball drops to the ground (or bounces back off the keeper).
+    ball.position.y = Math.max(0.38, ball.position.y - timer * 6 * dt);
+    if (shot.outcome === 'save' && timer < 0.6) ball.position.z -= 4 * dt;
   }
-  for (const p of confetti) {
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.vy += 500 * dt;
-    p.a += 8 * dt;
-    p.life -= dt;
-  }
-  confetti = confetti.filter((p) => p.life > 0);
-}
 
-// --- Drawing ---
-function rect(x, y, w, h, colour) {
-  ctx.fillStyle = colour;
-  ctx.fillRect(x, y, w, h);
-}
-function circle(x, y, r, colour) {
-  ctx.fillStyle = colour;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-}
-function line(x1, y1, x2, y2, colour, width) {
-  ctx.strokeStyle = colour;
-  ctx.lineWidth = width;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-}
-function words(text, x, y, size, colour = '#fff') {
-  ctx.font = `900 ${size}px "Comic Sans MS", "Chalkboard SE", ui-rounded, system-ui, sans-serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.lineJoin = 'round';
-  ctx.lineWidth = size / 5;
-  ctx.strokeStyle = '#1b3a57';
-  ctx.strokeText(text, x, y);
-  ctx.fillStyle = colour;
-  ctx.fillText(text, x, y);
-}
-function star(x, y, r, colour) {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + i * Math.PI / 5;
-    const d = i % 2 ? r * 0.45 : r;
-    ctx.lineTo(x + Math.cos(a) * d, y + Math.sin(a) * d);
-  }
-  ctx.closePath();
-  ctx.fillStyle = colour;
-  ctx.fill();
-  ctx.strokeStyle = '#1b3a57';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-}
-
-function drawPitch() {
-  rect(0, 0, W, 300, '#4cb7f5');
-  // crowd
-  rect(0, 95, W, 205, '#34495e');
-  const heads = ['#ffd43b', '#ff8787', '#74c0fc', '#f8f9fa', '#b197fc'];
   const cheering = state === 'result' && shot.outcome === 'goal';
-  for (let row = 0; row < 7; row++) {
-    for (let col = 0; col < 18; col++) {
-      const jump = cheering ? Math.abs(Math.sin(timer * 10 + col + row)) * 7 : 0;
-      circle(col * 24 + (row % 2) * 12, 112 + row * 27 - jump, 8, heads[(col * 3 + row) % heads.length]);
+  for (const fan of fans) {
+    fan.mesh.position.y = fan.y + (cheering ? Math.abs(Math.sin(timer * 10 + fan.offset)) * 0.35 : 0);
+  }
+
+  for (let i = confetti.length - 1; i >= 0; i--) {
+    const c = confetti[i];
+    c.mesh.position.x += c.vx * dt;
+    c.mesh.position.y += c.vy * dt;
+    c.mesh.position.z += c.vz * dt;
+    c.mesh.rotation.x += 7 * dt;
+    c.mesh.rotation.z += 5 * dt;
+    c.vy -= 9 * dt;
+    c.life -= dt;
+    if (c.life <= 0) {
+      c.mesh.dispose();
+      confetti.splice(i, 1);
     }
   }
-  for (let i = 0; i < 8; i++) rect(0, 300 + i * 45, W, 45, i % 2 ? '#37b24d' : '#2f9e44');
-  line(0, 330, W, 330, '#fff', 4);
-  circle(SPOT.x, SPOT.y + 25, 6, '#fff');
 }
 
-function drawGoal() {
-  const { left, right, top, bottom } = GOAL;
-  rect(left, top, right - left, bottom - top, 'rgba(255,255,255,0.12)');
-  for (let x = left; x <= right; x += 22) line(x, top, x, bottom, 'rgba(255,255,255,0.45)', 1);
-  for (let y = top; y <= bottom; y += 20) line(left, y, right, y, 'rgba(255,255,255,0.45)', 1);
-  line(left, bottom, left, top, '#fff', 9);
-  line(left, top, right, top, '#fff', 9);
-  line(right, top, right, bottom, '#fff', 9);
+// Keep the whole goal on screen whether the device is upright or sideways.
+function resize() {
+  engine.resize();
+  const aspect = canvas.clientWidth / canvas.clientHeight;
+  const upright = aspect < 1;
+  camera.fovMode = upright ? B.Camera.FOVMODE_HORIZONTAL_FIXED : B.Camera.FOVMODE_VERTICAL_FIXED;
+  camera.fov = upright ? 0.55 : 0.65;
 }
-
-function drawKeeper() {
-  ctx.save();
-  ctx.translate(keeper.x, keeper.y);
-  ctx.rotate(keeper.tilt);
-  line(-12, 20, -18, 52, '#212529', 13); // legs
-  line(12, 20, 18, 52, '#212529', 13);
-  line(-18, -14, -46, -36, '#ff922b', 12); // arms
-  line(18, -14, 46, -36, '#ff922b', 12);
-  circle(-49, -40, 11, '#fff'); // gloves
-  circle(49, -40, 11, '#fff');
-  line(0, -12, 0, 18, '#ff922b', 36); // body
-  circle(0, -48, 19, '#f1c27d'); // head
-  ctx.fillStyle = '#5c3d2e';
-  ctx.beginPath();
-  ctx.arc(0, -52, 19, Math.PI, 0);
-  ctx.fill();
-  circle(-7, -47, 3, '#212529');
-  circle(7, -47, 3, '#212529');
-  line(-6, -38, 6, -38, '#212529', 3);
-  ctx.restore();
-}
-
-function drawBall() {
-  ctx.fillStyle = 'rgba(0,0,0,0.2)';
-  ctx.beginPath();
-  ctx.ellipse(ball.x, state === 'aim' ? ball.y + ball.r : ball.y + ball.r + 6, ball.r, ball.r * 0.3, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.save();
-  ctx.translate(ball.x, ball.y);
-  ctx.rotate(ball.spin);
-  circle(0, 0, ball.r, '#fff');
-  circle(0, 0, ball.r * 0.34, '#212529');
-  for (let i = 0; i < 5; i++) {
-    const a = i * Math.PI * 2 / 5;
-    circle(Math.cos(a) * ball.r * 0.74, Math.sin(a) * ball.r * 0.74, ball.r * 0.17, '#212529');
-  }
-  ctx.strokeStyle = '#212529';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(0, 0, ball.r, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.restore();
-}
-
-function draw() {
-  drawPitch();
-  drawGoal();
-  drawKeeper();
-  drawBall();
-
-  const goals = results.filter((r) => r === 'goal').length;
-  // one star slot per shot
-  for (let i = 0; i < SHOTS; i++) {
-    const r = results[i];
-    if (!r) circle(100 + i * 50, 42, 15, 'rgba(255,255,255,0.55)');
-    else if (r === 'goal') star(100 + i * 50, 42, 22, '#ffd43b');
-    else words('✕', 100 + i * 50, 42, 30, '#ff8787');
-  }
-
-  if (state === 'aim') {
-    words('Tap the goal!', 200, 435, 34);
-    const bounce = Math.sin(timer * 5) * 6;
-    words('👆', 200, 478 + bounce, 30);
-  }
-  if (state === 'result') {
-    const message = { goal: 'GOAL!', save: 'Saved!', miss: 'So close!' }[shot.outcome];
-    const pop = Math.min(timer * 4, 1);
-    words(message, 200, 400, (shot.outcome === 'goal' ? 80 : 56) * pop + 1, shot.outcome === 'goal' ? '#ffd43b' : '#fff');
-    if (timer > 0.7) words('Tap to carry on ▶', 200, 600, 28);
-  }
-  if (state === 'over') {
-    rect(0, 0, W, H, 'rgba(20,40,70,0.82)');
-    words('🏆', 200, 155, 100);
-    words(goals === SHOTS ? 'SUPERSTAR!' : goals >= 3 ? 'Brilliant!' : 'Great try!', 200, 275, 52, '#ffd43b');
-    words(`You scored ${goals}`, 200, 345, 36);
-    for (let i = 0; i < goals; i++) star(200 + (i - (goals - 1) / 2) * 58, 420, 26, '#ffd43b');
-    if (timer > 1) words('Tap to play again ▶', 200, 530, 30);
-  }
-
-  for (const p of confetti) {
-    ctx.save();
-    ctx.translate(p.x, p.y);
-    ctx.rotate(p.a);
-    rect(-5, -3, 10, 6, p.c);
-    ctx.restore();
-  }
-}
-
-let last = performance.now();
-function frame(now) {
-  update(Math.min((now - last) / 1000, 0.05));
-  last = now;
-  draw();
-  requestAnimationFrame(frame);
-}
+addEventListener('resize', resize);
 
 resize();
 newGame();
-requestAnimationFrame(frame);
+engine.runRenderLoop(() => {
+  update(Math.min(engine.getDeltaTime() / 1000, 0.05));
+  scene.render();
+});
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');

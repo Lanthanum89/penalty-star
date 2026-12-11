@@ -26,7 +26,7 @@ jobs:
       - name: Collect site files
         run: |
           mkdir _site
-          cp index.html game.js sw.js manifest.webmanifest *.png _site/
+          cp index.html style.css game.js sw.js manifest.webmanifest *.png _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

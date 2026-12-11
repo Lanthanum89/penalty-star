@@ -9,14 +9,20 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <style>
-    html, body { margin: 0; height: 100%; overflow: hidden; background: #2f9e44; }
-    body { display: flex; align-items: center; justify-content: center; }
-    canvas { touch-action: none; user-select: none; -webkit-user-select: none; display: block; }
-  </style>
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <canvas id="game" tabindex="0" aria-label="Penalty shoot-out game. Tap the goal to shoot."></canvas>
+  <div id="stars" aria-hidden="true"></div>
+  <div id="message" role="status"></div>
+  <div id="hint">Loading…</div>
+  <div id="over" hidden>
+    <div class="trophy">🏆</div>
+    <div id="verdict"></div>
+    <div id="score"></div>
+    <div id="again">Tap to play again ▶</div>
+  </div>
+  <script src="https://cdn.jsdelivr.net/npm/babylonjs@9.37.2/babylon.js" crossorigin="anonymous"></script>
   <script src="game.js"></script>
 </body>
 </html>
