@@ -401,12 +401,13 @@ func _build_aim() -> void:
 func _fit_camera() -> void:
 	# Keep the whole goal on screen whether the device is upright or sideways.
 	var size := get_viewport().get_visible_rect().size
-	var upright := size.x < size.y
-	_camera.keep_aspect = Camera3D.KEEP_WIDTH if upright else Camera3D.KEEP_HEIGHT
-	_camera.fov = rad_to_deg(0.55 if upright else 0.65)
+	var aspect := size.x / size.y
+	# Tall screens need a taller view to fit the goal's width; others need the height for the ball.
+	_camera.keep_aspect = Camera3D.KEEP_HEIGHT
+	_camera.fov = rad_to_deg(maxf(0.65, 2.0 * atan(tan(0.275) / aspect)))
 	if _hint:
-		# Sideways, the hint moves up so it doesn't cover the ball.
-		_hint.anchor_top = 0.87 if upright else 0.6
+		# Only tall screens have room for the hint below the ball.
+		_hint.anchor_top = 0.87 if aspect < 0.65 else 0.6
 		_hint.anchor_bottom = _hint.anchor_top
 
 

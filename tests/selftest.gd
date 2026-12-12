@@ -71,9 +71,9 @@ func shot_to(path: String) -> void:
 
 
 func screenshots(game: Node, dir: String) -> void:
-	for size in [Vector2i(450, 900), Vector2i(1000, 560)]:
+	for size in [Vector2i(450, 900), Vector2i(1000, 560), Vector2i(800, 834), Vector2i(600, 800)]:
 		root.size = size
-		var tag := "tall" if size.y > size.x else "wide"
+		var tag := "%dx%d" % [size.x, size.y]
 		game.new_game()
 		advance(game, 0.5)
 		await shot_to("%s/%s-aim.png" % [dir, tag])
