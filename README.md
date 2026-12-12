@@ -1,17 +1,24 @@
 # Penalty Star
 
-A penalty game for young children. A target sweeps across the goal: tap to shoot where it is. Corners are harder to save.
+A penalty game for young children, made with Godot 4.7. A target sweeps across the goal: tap to shoot where it is. Corners are harder to save.
 
-Built with Babylon.js 9.37.2 (loaded from jsDelivr), no build step. Installable as a PWA; after the first visit it works offline.
+## Play
 
-## Run locally
+- Android: no APK is built by default (see Build).
+- Web: the GitHub Pages site (installable as a PWA).
 
-    python3 -m http.server 8000
+## Develop
+
+Open the folder in Godot 4.7. Test with:
+
+    godot --headless -s tests/selftest.gd
 
 ## Make it easier or harder
 
-Change `AIM_SPEED`, `SPEED_UP`, `SAVE_MIDDLE` and `SAVE_CORNER` at the top of `game.js`. Lower is easier.
+Change `AIM_SPEED`, `SPEED_UP`, `SAVE_MIDDLE` and `SAVE_CORNER` at the top of `main.gd`. Lower is easier.
 
-## Deploy
+## Build
 
-Pushing to `main` publishes to GitHub Pages. In the repo settings, set Pages > Source to "GitHub Actions".
+Pushing to `main` runs the tests and deploys the web version. An APK is only built when you run the workflow by hand (Actions > Build and deploy > Run workflow) and tick "Also build and release the Android APK".
+
+`debug.keystore` is a debug-only signing key (standard password `android`), kept in the repo so new APKs install over old ones. Use a separate, private key before publishing to any app store.

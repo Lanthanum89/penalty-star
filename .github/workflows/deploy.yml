@@ -1,34 +1,98 @@
-name: Deploy to GitHub Pages
+name: Build and deploy
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_apk:
+        description: Also build and release the Android APK
+        type: boolean
+        default: false
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
 concurrency:
-  group: pages
+  group: build
   cancel-in-progress: true
 
+env:
+  GODOT_VERSION: 4.7.2
+
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - name: Collect site files
+      - uses: actions/setup-java@v4
+        if: inputs.build_apk
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install Godot and export templates
         run: |
-          mkdir _site
-          cp index.html style.css game.js sw.js manifest.webmanifest *.png _site/
+          base=https://github.com/godotengine/godot/releases/download/$GODOT_VERSION-stable
+          cd "$RUNNER_TEMP"
+          curl -sSLfO $base/Godot_v$GODOT_VERSION-stable_linux.x86_64.zip
+          curl -sSLfO $base/Godot_v$GODOT_VERSION-stable_export_templates.tpz
+          unzip -q Godot_v$GODOT_VERSION-stable_linux.x86_64.zip
+          sudo mv Godot_v$GODOT_VERSION-stable_linux.x86_64 /usr/local/bin/godot
+          unzip -q Godot_v$GODOT_VERSION-stable_export_templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates
+          mv templates ~/.local/share/godot/export_templates/$GODOT_VERSION.stable
+
+      - name: Point Godot at the Android SDK
+        if: inputs.build_apk
+        run: |
+          mkdir -p ~/.config/godot
+          cat > ~/.config/godot/editor_settings-${GODOT_VERSION%.*}.tres <<SETTINGS
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          SETTINGS
+
+      - name: Test
+        run: |
+          godot --headless --import
+          godot --headless -s tests/selftest.gd
+
+      - name: Prepare build folder
+        run: mkdir -p build/web && touch build/.gdignore
+
+      - name: Export APK
+        if: inputs.build_apk
+        env:
+          GODOT_ANDROID_KEYSTORE_DEBUG_PATH: ${{ github.workspace }}/debug.keystore
+          GODOT_ANDROID_KEYSTORE_DEBUG_USER: androiddebugkey
+          GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD: android
+        run: |
+          sed -i "s/^version\/code=.*/version\/code=$GITHUB_RUN_NUMBER/; s/^version\/name=.*/version\/name=\"1.$GITHUB_RUN_NUMBER\"/" export_presets.cfg
+          godot --headless --export-debug Android build/penalty-star.apk
+          test -s build/penalty-star.apk
+
+      - name: Export web
+        run: |
+          godot --headless --export-release Web build/web/index.html
+          test -s build/web/index.pck
+
+      - name: Publish APK as a release
+        if: inputs.build_apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "v1.$GITHUB_RUN_NUMBER" build/penalty-star.apk --title "Penalty Star 1.$GITHUB_RUN_NUMBER" --notes "Android build of $GITHUB_SHA" --target "$GITHUB_SHA"
+
+      - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
+          path: build/web
       - id: deployment
         uses: actions/deploy-pages@v4
