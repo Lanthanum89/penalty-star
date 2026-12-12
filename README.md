@@ -22,3 +22,7 @@ Change `AIM_SPEED`, `SPEED_UP`, `SAVE_MIDDLE` and `SAVE_CORNER` at the top of `m
 Pushing to `main` runs the tests and deploys the web version. An APK is only built when you run the workflow by hand (Actions > Build and deploy > Run workflow) and tick "Also build and release the Android APK".
 
 `debug.keystore` is a debug-only signing key (standard password `android`), kept in the repo so new APKs install over old ones. Use a separate, private key before publishing to any app store.
+
+## Artwork
+
+The player and lion are from my T1D Football Academy project.

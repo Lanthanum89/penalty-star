@@ -13,6 +13,21 @@ const HEIGHT := 3.0
 const GOAL_Z := -10.0
 const BALL_START := Vector3(0, 0.38, 0)
 const KEEPER_HOME := Vector3(0, 1.2, GOAL_Z + 0.3)
+const RUN_UP := 0.3    # seconds the player takes to reach the ball
+const FLIGHT := 0.75   # seconds the ball is in the air
+const PLAYER_HOME := Vector3(-1.1, 0, 0.6)
+const PLAYER_KICK := Vector3(-0.65, 0, 0.2)
+const PLAYER_ART := {
+	"ready": preload("res://assets/player_ready.png"),
+	"run": preload("res://assets/player_run.png"),
+	"cheer": preload("res://assets/player_cheer.png"),
+	"oh": preload("res://assets/player_oh.png"),
+}
+const LION_ART := {
+	"ready": preload("res://assets/lion_ready.png"),
+	"happy": preload("res://assets/lion_happy.png"),
+	"oh": preload("res://assets/lion_oh.png"),
+}
 const CONFETTI_COLOURS := ["ffd43b", "ff6b6b", "4dabf7", "ffffff", "cc5de8"]
 
 enum State { AIM, FLYING, RESULT, OVER }
@@ -28,8 +43,13 @@ var _materials := {}
 var _camera: Camera3D
 var _keeper: Node3D
 var _ball: MeshInstance3D
+var _player_art: Sprite3D
+var _keeper_art: Sprite3D
 var _aim: Node3D
 var _fans: Array[Dictionary] = []
+var _bodies: MultiMesh
+var _heads: MultiMesh
+var _crowd_cheering := false
 var _confetti: Array[Dictionary] = []
 var _sounds := {}
 var _stars: Control
@@ -45,6 +65,7 @@ var _player: AudioStreamPlayer
 func _ready() -> void:
 	_build_world()
 	_build_keeper()
+	_build_player()
 	_build_ball()
 	_build_aim()
 	_build_ui()
@@ -87,6 +108,8 @@ func next_shot() -> void:
 	_ball.rotation = Vector3.ZERO
 	_keeper.position = KEEPER_HOME
 	_keeper.rotation.z = 0.0
+	_keeper_art.texture = LION_ART.ready
+	_pose("ready", PLAYER_HOME)
 	_message.text = ""
 	_hint.text = "Tap to shoot!"
 	_aim.show()
@@ -140,7 +163,6 @@ func shoot(x: float, y: float) -> void:
 	timer = 0.0
 	_aim.hide()
 	_hint.text = ""
-	_play("kick")
 
 
 func proceed() -> void:
@@ -162,6 +184,8 @@ func _finish_shot() -> void:
 	_message.text = {"goal": "GOAL!", "save": "Saved!", "miss": "So close!"}[outcome]
 	_message.add_theme_color_override("font_color", Color("ffd43b") if outcome == "goal" else Color.WHITE)
 	_play(outcome)
+	_pose("cheer" if outcome == "goal" else "oh", _player_art.position * Vector3(1, 0, 1))
+	_keeper_art.texture = LION_ART.oh if outcome == "goal" else LION_ART.happy
 	if outcome == "goal":
 		_burst(80)
 
@@ -187,11 +211,17 @@ func step(dt: float) -> void:
 			_keeper.position.x = sin(timer * 2.0) * 0.8
 			_move_aim()
 		State.FLYING:
-			var t := minf(timer / 0.75, 1.0)
+			# The player runs up, then the ball leaves their boot.
+			var run := minf(timer / RUN_UP, 1.0)
+			_pose("run", PLAYER_HOME.lerp(PLAYER_KICK, run))
+			if timer >= RUN_UP and not shot.get("kicked", false):
+				shot.kicked = true
+				_play("kick")
+			var t := clampf((timer - RUN_UP) / FLIGHT, 0.0, 1.0)
 			var target: Vector3 = shot.target
 			_ball.position = BALL_START.lerp(target, t) + Vector3.UP * sin(t * PI) * 0.7
-			_ball.rotation.x = -t * 12.0
-			var k := minf(timer / 0.6, 1.0)
+			_ball.rotation = Vector3(-t * 14.0, t * 3.0, 0)
+			var k := clampf((timer - RUN_UP) / 0.6, 0.0, 1.0)
 			var dive: Vector2 = shot.dive
 			_keeper.position.x = lerpf(shot.from, dive.x, k)
 			_keeper.position.y = lerpf(KEEPER_HOME.y, dive.y, k)
@@ -273,19 +303,28 @@ func _limb(from: Vector3, to: Vector3, radius: float, hex: String, parent: Node3
 
 
 func _build_world() -> void:
+	var sky := ProceduralSkyMaterial.new()
+	sky.sky_top_color = Color("2a6fc4")
+	sky.sky_horizon_color = Color("bfe0f5")
+	sky.ground_horizon_color = Color("bfe0f5")
+	sky.ground_bottom_color = Color("3c5a3c")
 	var env := Environment.new()
-	env.background_mode = Environment.BG_COLOR
-	env.background_color = Color("4cb7f5")
+	env.background_mode = Environment.BG_SKY
+	env.sky = Sky.new()
+	env.sky.sky_material = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color.WHITE
-	env.ambient_light_energy = 0.55
+	env.ambient_light_color = Color("dce8ff")
+	env.ambient_light_energy = 0.6
 	var world := WorldEnvironment.new()
 	world.environment = env
 	add_child(world)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-55, -25, 0)
-	sun.light_energy = 0.7
+	sun.rotation_degrees = Vector3(-50, -30, 0)
+	sun.light_color = Color("fff1d6")
+	sun.light_energy = 0.8
+	sun.shadow_enabled = true
+	sun.directional_shadow_max_distance = 35.0
 	add_child(sun)
 
 	_camera = Camera3D.new()
@@ -293,20 +332,146 @@ func _build_world() -> void:
 	add_child(_camera)
 	_camera.look_at(Vector3(0, 0.9, -7))
 
-	for i in 16:
-		_box(Vector3(60, 0.1, 3), Vector3(0, -0.05, 15 - i * 3), "37b24d" if i % 2 else "2f9e44")
-	_box(Vector3(60, 0.02, 0.12), Vector3(0, 0.01, GOAL_Z), "ffffff")
-	var spot := CylinderMesh.new()
-	spot.top_radius = 0.18
-	spot.bottom_radius = 0.18
-	spot.height = 0.02
-	_add(spot, Vector3(0, 0.01, 0), "ffffff")
-
+	_build_pitch()
 	for x in [-HALF, HALF]:
-		_limb(Vector3(x, 0, GOAL_Z), Vector3(x, HEIGHT, GOAL_Z), 0.11, "ffffff")
-	_limb(Vector3(-HALF, HEIGHT, GOAL_Z), Vector3(HALF, HEIGHT, GOAL_Z), 0.11, "ffffff")
+		_limb(Vector3(x, 0, GOAL_Z), Vector3(x, HEIGHT, GOAL_Z), 0.09, "ffffff")
+		_limb(Vector3(x, HEIGHT, GOAL_Z), Vector3(x, HEIGHT, GOAL_Z - 1.4), 0.04, "d0d4da")
+		_limb(Vector3(x, HEIGHT, GOAL_Z - 1.4), Vector3(x, 0, GOAL_Z - 1.4), 0.04, "d0d4da")
+	_limb(Vector3(-HALF, HEIGHT, GOAL_Z), Vector3(HALF, HEIGHT, GOAL_Z), 0.09, "ffffff")
 	_build_net()
-	_build_crowd()
+	_build_stadium()
+
+
+func _shader(code: String) -> ShaderMaterial:
+	var shader := Shader.new()
+	shader.code = code
+	var m := ShaderMaterial.new()
+	m.shader = shader
+	return m
+
+
+## Mown grass with painted lines, drawn by a shader so it stays sharp close up.
+func _build_pitch() -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(80, 50)
+	_add(plane, Vector3(0, 0, 0), "").material_override = _shader("""
+shader_type spatial;
+render_mode specular_disabled;
+varying vec3 at;
+void vertex() { at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+	vec2 i = floor(p), f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float stripe(float d) { return 1.0 - smoothstep(0.05, 0.09, abs(d)); }
+void fragment() {
+	vec2 p = at.xz;
+	float mown = step(0.5, fract(p.y / 5.0));
+	vec3 grass = mix(vec3(0.13, 0.36, 0.08), vec3(0.19, 0.47, 0.11), mown);
+	float blades = noise(p * vec2(22.0, 9.0)) * 0.5 + noise(p * 3.0) * 0.3 + noise(p * 0.6) * 0.2;
+	grass *= 0.72 + blades * 0.56;
+	float x = abs(p.x), z = p.y + 10.0; // z is the distance out from the goal line
+	float paint = stripe(z) ;
+	paint = max(paint, stripe(z - 3.5) * step(x, 6.0));
+	paint = max(paint, stripe(x - 6.0) * step(0.0, z) * step(z, 3.5));
+	paint = max(paint, stripe(z - 15.0) * step(x, 10.5));
+	paint = max(paint, stripe(x - 10.5) * step(0.0, z) * step(z, 15.0));
+	paint = max(paint, 1.0 - smoothstep(0.14, 0.18, length(p)));
+	// worn patch around the penalty spot
+	float worn = (1.0 - smoothstep(0.2, 1.3, length(p * vec2(1.0, 1.4)))) * noise(p * 7.0);
+	grass = mix(grass, vec3(0.34, 0.27, 0.13), worn * 0.55);
+	ALBEDO = mix(grass, vec3(0.9), paint * (0.75 + blades * 0.25));
+	ROUGHNESS = 1.0;
+}
+""")
+
+
+func _crowd_part(mesh: Mesh, colours: Array) -> MultiMesh:
+	var multi := MultiMesh.new()
+	multi.transform_format = MultiMesh.TRANSFORM_3D
+	multi.use_colors = true
+	multi.mesh = mesh
+	multi.instance_count = colours.size()
+	for i in colours.size():
+		multi.set_instance_color(i, colours[i])
+	var m := StandardMaterial3D.new()
+	m.vertex_color_use_as_albedo = true
+	m.roughness = 1.0
+	var node := MultiMeshInstance3D.new()
+	node.multimesh = multi
+	node.material_override = m
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(node)
+	return multi
+
+
+func _build_stadium() -> void:
+	var rows := 8
+	var cols := 70
+	var shirts := ["b3261e", "1f4e9c", "e8dcc0", "d99a1c", "2b2d33", "b3261e", "1f4e9c", "3a7d44"]
+	var skins := ["f1c9a5", "c98d5f", "8d5a3a", "e8b48a", "5e3b26"]
+	var body_colours := []
+	var head_colours := []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for row in rows:
+		_box(Vector3(70, 0.6, 0.8), Vector3(0, 0.5 + row * 0.55, -16.0 - row * 0.8), "6b7280")
+		for col in cols:
+			var at := Vector3(-24 + col * 0.7 + rng.randf_range(-0.12, 0.12), 1.05 + row * 0.55, -16.0 - row * 0.8)
+			_fans.append({"at": at, "offset": col * 0.7 + row})
+			body_colours.append(Color(shirts[rng.randi() % shirts.size()]))
+			head_colours.append(Color(skins[rng.randi() % skins.size()]))
+	var body := CapsuleMesh.new()
+	body.radius = 0.23
+	body.height = 0.62
+	body.radial_segments = 8
+	body.rings = 2
+	var head := SphereMesh.new()
+	head.radius = 0.15
+	head.height = 0.32
+	head.radial_segments = 8
+	head.rings = 4
+	_bodies = _crowd_part(body, body_colours)
+	_heads = _crowd_part(head, head_colours)
+	_place_crowd(false)
+
+	# roof, floodlights and advertising boards
+	_box(Vector3(70, 0.35, 3.5), Vector3(0, 6.6, -22.5), "2b2f38")
+	for x in range(-24, 25, 8):
+		_box(Vector3(0.18, 6.6, 0.18), Vector3(x, 3.3, -23.0), "3d434f")
+	var lamp := StandardMaterial3D.new()
+	lamp.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	lamp.albedo_color = Color("fffbe0")
+	for x in [-9.0, 9.0]:
+		_box(Vector3(0.25, 10, 0.25), Vector3(x, 5, -23.5), "8a9099")
+		_box(Vector3(2.2, 1.1, 0.3), Vector3(x, 10.2, -23.3), "2b2f38")
+		for i in 8:
+			_sphere(0.34, Vector3(x - 0.75 + (i % 4) * 0.5, 9.95 + (i / 4) * 0.5, -23.1), "").material_override = lamp
+	var boards := ["b3261e", "1f4e9c", "d99a1c"]
+	var words := ["PENALTY STAR", "T1D FOOTBALL ACADEMY", "SHOOT FOR THE CORNERS"]
+	for i in range(-3, 4):
+		var n := posmod(i, 3)
+		_box(Vector3(5.9, 0.9, 0.15), Vector3(i * 6.0, 0.5, -13.6), boards[n])
+		var text := Label3D.new()
+		text.text = words[n]
+		text.font_size = 96
+		text.pixel_size = 0.004
+		text.outline_size = 0
+		text.modulate = Color("fdf3d8")
+		text.position = Vector3(i * 6.0, 0.5, -13.5)
+		add_child(text)
+
+
+func _place_crowd(cheering: bool) -> void:
+	for i in _fans.size():
+		var fan := _fans[i]
+		var at: Vector3 = fan.at
+		if cheering:
+			at.y += absf(sin(timer * 10.0 + fan.offset)) * 0.3
+		_bodies.set_instance_transform(i, Transform3D(Basis.IDENTITY, at))
+		_heads.set_instance_transform(i, Transform3D(Basis.IDENTITY, at + Vector3(0, 0.42, 0)))
 
 
 func _build_net() -> void:
@@ -342,42 +507,71 @@ func _build_crowd() -> void:
 			_fans.append({"node": fan, "y": at.y, "offset": col + row})
 
 
+## A flat illustrated character standing in the 3D scene.
+func _cutout(height: float, texture: Texture2D, parent: Node3D) -> Sprite3D:
+	var art := Sprite3D.new()
+	art.texture = texture
+	art.pixel_size = height / texture.get_height()
+	art.alpha_cut = SpriteBase3D.ALPHA_CUT_DISCARD
+	art.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	parent.add_child(art)
+	return art
+
+
 func _build_keeper() -> void:
 	_keeper = Node3D.new()
 	add_child(_keeper)
-	var k := _keeper
-	_limb(Vector3(-0.22, -0.3, 0), Vector3(-0.35, -1.05, 0), 0.16, "212529", k)
-	_limb(Vector3(0.22, -0.3, 0), Vector3(0.35, -1.05, 0), 0.16, "212529", k)
-	_limb(Vector3(0, -0.2, 0), Vector3(0, 0.35, 0), 0.38, "ff922b", k)
-	_limb(Vector3(-0.3, 0.3, 0), Vector3(-0.85, 0.75, 0), 0.13, "ff922b", k)
-	_limb(Vector3(0.3, 0.3, 0), Vector3(0.85, 0.75, 0), 0.13, "ff922b", k)
-	_sphere(0.34, Vector3(-0.92, 0.82, 0), "ffffff", k)
-	_sphere(0.34, Vector3(0.92, 0.82, 0), "ffffff", k)
-	_sphere(0.62, Vector3(0, 0.98, 0), "f1c27d", k)
-	_sphere(0.6, Vector3(0, 1.12, -0.06), "5c3d2e", k)
-	_sphere(0.09, Vector3(-0.12, 1.0, 0.3), "212529", k)
-	_sphere(0.09, Vector3(0.12, 1.0, 0.3), "212529", k)
-	_limb(Vector3(-0.09, 0.82, 0.3), Vector3(0.09, 0.82, 0.3), 0.025, "212529", k)
+	_keeper_art = _cutout(2.5, LION_ART.ready, _keeper)
+	_keeper_art.position.y = 0.05
 
 
+func _build_player() -> void:
+	_player_art = _cutout(1.75, PLAYER_ART.ready, self)
+
+
+## Swaps the player's picture and stands it on the grass at the given spot.
+func _pose(pose: String, at: Vector3) -> void:
+	var texture: Texture2D = PLAYER_ART[pose]
+	_player_art.texture = texture
+	_player_art.position = at + Vector3(0, texture.get_height() * _player_art.pixel_size / 2.0, 0)
+
+
+## A real football pattern: black pentagons and stitched white hexagons.
 func _build_ball() -> void:
-	var skin := Image.create(256, 128, false, Image.FORMAT_RGB8)
-	skin.fill(Color.WHITE)
-	var rows := [22, 64, 105]
-	for row in 3:
-		for i in 5:
-			var centre := Vector2(i * 51.2 + (row % 2) * 25 + 13, rows[row])
-			for px in range(-12, 13):
-				for py in range(-11, 12):
-					if Vector2(px / 12.0, py / 11.0).length() <= 1.0:
-						skin.set_pixel(posmod(int(centre.x) + px, 256), int(centre.y) + py, Color("212529"))
-	skin.generate_mipmaps()
-	var leather := StandardMaterial3D.new()
-	leather.albedo_texture = ImageTexture.create_from_image(skin)
-	leather.roughness = 1.0
-	leather.metallic_specular = 0.0
-	_ball = _sphere(0.76, BALL_START, "")
-	_ball.material_override = leather
+	_ball = _sphere(0.68, BALL_START, "")
+	(_ball.mesh as SphereMesh).radial_segments = 48
+	(_ball.mesh as SphereMesh).rings = 24
+	_ball.material_override = _shader("""
+shader_type spatial;
+varying vec3 dir;
+void vertex() { dir = normalize(VERTEX); }
+const float P = 1.618034, Q = 0.618034;
+void fragment() {
+	vec3 d = normalize(dir);
+	vec3 a = abs(d);
+	// Nearest of the 12 pentagon centres and 20 hexagon centres.
+	float pent[3];
+	pent[0] = dot(a, normalize(vec3(0.0, 1.0, P)));
+	pent[1] = dot(a, normalize(vec3(1.0, P, 0.0)));
+	pent[2] = dot(a, normalize(vec3(P, 0.0, 1.0)));
+	float hex[4];
+	hex[0] = dot(a, normalize(vec3(1.0)));
+	hex[1] = dot(a, normalize(vec3(0.0, Q, P)));
+	hex[2] = dot(a, normalize(vec3(Q, P, 0.0)));
+	hex[3] = dot(a, normalize(vec3(P, 0.0, Q)));
+	float first = 9.0, second = 9.0, black = 0.0;
+	for (int i = 0; i < 7; i++) {
+		bool is_pent = i < 3;
+		float v = acos(clamp(is_pent ? pent[i] : hex[i - 3], -1.0, 1.0)) * (is_pent ? 1.16 : 0.95);
+		if (v < first) { second = first; first = v; black = is_pent ? 1.0 : 0.0; }
+		else if (v < second) { second = v; }
+	}
+	float seam = 1.0 - smoothstep(0.012, 0.03, second - first);
+	vec3 colour = mix(vec3(0.93, 0.92, 0.88), vec3(0.04), black);
+	ALBEDO = mix(colour, vec3(0.2), seam);
+	ROUGHNESS = 0.45;
+}
+""")
 
 
 func _build_aim() -> void:
@@ -412,10 +606,11 @@ func _fit_camera() -> void:
 
 
 func _animate_crowd() -> void:
-	var cheering: bool = state == State.RESULT and shot.outcome == "goal"
-	for fan in _fans:
-		var jump := absf(sin(timer * 10.0 + fan.offset)) * 0.35 if cheering else 0.0
-		fan.node.position.y = fan.y + jump
+	if state == State.RESULT and shot.outcome == "goal":
+		_place_crowd(true)
+	elif _crowd_cheering:
+		_place_crowd(false)
+	_crowd_cheering = state == State.RESULT and shot.outcome == "goal"
 
 
 func _burst(count: int) -> void:
@@ -495,7 +690,7 @@ func _build_ui() -> void:
 					_stars.draw_line(centre - d, centre + d, Color("ff6b6b"), 12, true))
 
 	_message = _label(layer, 130)
-	_band(_message, 0.62, 180)
+	_band(_message, 0.22, 180)
 	_hint = _label(layer, 54)
 	_band(_hint, 0.87, 90)
 

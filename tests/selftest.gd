@@ -25,7 +25,7 @@ func rates(game: Node, x: float, y: float) -> Dictionary:
 	for i in 400:
 		game.new_game()
 		game.shoot(x, y)
-		advance(game, 1.0)
+		advance(game, 1.4)
 		tally[game.results[0]] += 1
 	return tally
 
@@ -49,7 +49,7 @@ func _run() -> void:
 		for i in 5:
 			advance(game, randf_range(0.4, 3.0))
 			game.kick()
-			advance(game, 1.5)
+			advance(game, 2.0)
 			game.proceed()
 		check(game.state == game.State.OVER, "game ends after five shots")
 		advance(game, 1.5)
@@ -78,13 +78,16 @@ func screenshots(game: Node, dir: String) -> void:
 		advance(game, 0.5)
 		await shot_to("%s/%s-aim.png" % [dir, tag])
 		game.shoot(-2.8, 2.4)
-		advance(game, 1.1)
+		advance(game, 0.2)
+		await shot_to("%s/%s-runup.png" % [dir, tag])
+		advance(game, 1.2)
 		await shot_to("%s/%s-result.png" % [dir, tag])
 		advance(game, 1.0)
 		for i in 4:
 			game.proceed()
 			advance(game, 0.5)
 			game.kick()
-			advance(game, 1.0)
+			advance(game, 2.0)
 		game.proceed()
+		check(game.state == game.State.OVER, "screenshot run reaches the end screen")
 		await shot_to("%s/%s-over.png" % [dir, tag])
