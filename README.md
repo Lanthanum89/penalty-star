@@ -26,3 +26,7 @@ Pushing to `main` runs the tests and deploys the web version. An APK is only bui
 ## Artwork
 
 The player and lion are from my T1D Football Academy project.
+
+## Licence
+
+MIT, see `LICENSE`.
