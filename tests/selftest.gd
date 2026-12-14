@@ -50,6 +50,7 @@ func _run() -> void:
 			advance(game, randf_range(0.4, 3.0))
 			game.kick()
 			advance(game, 2.0)
+			check(game._hint.text != "", "a prompt shows once the next tap would work")
 			game.proceed()
 		check(game.state == game.State.OVER, "game ends after five shots")
 		advance(game, 1.5)
