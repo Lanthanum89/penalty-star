@@ -30,19 +30,47 @@ func rates(game: Node, x: float, y: float) -> Dictionary:
 	return tally
 
 
+## Furthest the target reaches on the goal line, over a long sweep at full speed.
+func max_stray(game: Node) -> Vector2:
+	var reach := Vector2.ZERO
+	game.new_game()
+	for i in 4000:
+		game.timer = i * 0.013
+		var spot: Vector2 = game._move_aim()
+		reach = Vector2(maxf(reach.x, absf(spot.x)), maxf(reach.y, spot.y))
+	return reach
+
+
 func _run() -> void:
 	var game: Node = load("res://main.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
 	game.set_process(false)
 
+	# Set the level directly (not set_level) so running the tests leaves saved settings alone.
+	game.level = 2  # Hard: the original odds
 	var middle := rates(game, 0.0, 1.0)
 	var corner := rates(game, 3.2, 2.6)
 	var wide := rates(game, 3.9, 1.0)
-	print("middle ", middle, "  corner ", corner, "  wide ", wide)
-	check(middle.save > 300, "middle shots are usually saved")
-	check(corner.goal > 260, "corner shots usually score")
+	print("hard: middle ", middle, "  corner ", corner, "  wide ", wide)
+	check(middle.save > 300, "hard: middle shots are usually saved")
+	check(corner.goal > 260, "hard: corner shots usually score")
 	check(wide.miss == 400, "wide shots miss")
+	check(max_stray(game).x > game.HALF, "hard: the target can go wide")
+
+	game.level = 0  # Easy
+	var easy_middle := rates(game, 0.0, 1.0)
+	print("easy: middle ", easy_middle)
+	check(easy_middle.goal > 220, "easy: even middle shots usually score")
+	var reach := max_stray(game)
+	check(reach.x < game.HALF and reach.y < game.HEIGHT, "easy: the target never leaves the goal")
+
+	for i in game.LEVELS.size() - 1:
+		var a: Dictionary = game.LEVELS[i]
+		var b: Dictionary = game.LEVELS[i + 1]
+		for key in ["aim_speed", "save_middle", "save_corner", "stray"]:
+			check(a[key] <= b[key], "%s is no harder than %s on %s" % [a.name, b.name, key])
+	game.level = game.DEFAULT_LEVEL
 
 	for g in 50:
 		game.new_game()
@@ -57,12 +85,50 @@ func _run() -> void:
 		game.proceed()
 		check(game.state == game.State.AIM and game.results.is_empty(), "game restarts")
 
+	keyboard_level_change(game)
+
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			await screenshots(game, arg.trim_prefix("--shots="))
 
 	print("FAILURES: %d" % failures)
 	quit(1 if failures else 0)
+
+
+func press(game: Node, action: String) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	game._unhandled_input(event)
+
+
+## Left/right change level on the end screen; Enter still plays again.
+func keyboard_level_change(game: Node) -> void:
+	# set_level saves the choice, so put any saved settings back afterwards.
+	var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+	game.level = 1
+	game.new_game()
+	for i in 5:
+		game.shoot(0.0, 1.0)
+		advance(game, 2.0)
+		game.proceed()
+	check(game.state == game.State.OVER, "keyboard test reaches the end screen")
+	press(game, "ui_right")
+	check(game.level == 2, "right arrow picks the next level")
+	press(game, "ui_right")
+	check(game.level == 2, "right arrow stops at the hardest level")
+	press(game, "ui_left")
+	press(game, "ui_left")
+	check(game.level == 0, "left arrow picks easier levels")
+	check(game.state == game.State.OVER, "changing level doesn't start a new game")
+	advance(game, 1.5)
+	press(game, "ui_accept")
+	check(game.state == game.State.AIM, "Enter still plays again after changing level")
+	if saved.is_empty():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.SETTINGS_PATH))
+	else:
+		FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_buffer(saved)
+	game.level = game.DEFAULT_LEVEL
 
 
 func shot_to(path: String) -> void:

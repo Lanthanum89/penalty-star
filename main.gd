@@ -2,11 +2,19 @@ extends Node3D
 ## Penalty Star: tap to shoot wherever the moving target is.
 
 const SHOTS := 5
-# Difficulty: lower numbers are easier.
-const AIM_SPEED := 1.7    ## how fast the target moves
-const SPEED_UP := 0.2     ## extra speed after each goal
-const SAVE_MIDDLE := 0.9  ## chance of a save if you shoot straight down the middle
-const SAVE_CORNER := 0.2  ## chance of a save if you shoot right into a corner
+## Difficulty levels, picked on the end screen. Lower numbers are easier.
+##   aim_speed:   how fast the target moves
+##   speed_up:    extra speed after each goal
+##   save_middle: chance of a save if you shoot straight down the middle
+##   save_corner: chance of a save if you shoot right into a corner
+##   stray:       how far the target wanders past the posts and bar (0 = never wide)
+const LEVELS := [
+	{"name": "Easy", "aim_speed": 0.9, "speed_up": 0.0, "save_middle": 0.35, "save_corner": 0.05, "stray": 0.0},
+	{"name": "Medium", "aim_speed": 1.3, "speed_up": 0.1, "save_middle": 0.6, "save_corner": 0.1, "stray": 0.2},
+	{"name": "Hard", "aim_speed": 1.7, "speed_up": 0.2, "save_middle": 0.9, "save_corner": 0.2, "stray": 0.4},
+]
+const DEFAULT_LEVEL := 1
+const SETTINGS_PATH := "user://settings.cfg"
 
 const HALF := 3.5     # half the goal width
 const HEIGHT := 3.0
@@ -33,6 +41,7 @@ const CONFETTI_COLOURS := ["ffd43b", "ff6b6b", "4dabf7", "ffffff", "cc5de8"]
 enum State { AIM, FLYING, RESULT, OVER }
 
 var state := State.AIM
+var level := DEFAULT_LEVEL
 var results: Array[String] = []
 var timer := 0.0
 var saves_in_a_row := 0
@@ -59,10 +68,12 @@ var _over: Control
 var _verdict: Label
 var _score: Label
 var _over_stars: Control
+var _level_buttons: Array[Button] = []
 var _player: AudioStreamPlayer
 
 
 func _ready() -> void:
+	_load_level()
 	_build_world()
 	_build_keeper()
 	_build_player()
@@ -80,6 +91,18 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Keyboard and controller: left/right change level on the end screen.
+	# The level buttons take no focus, so ui_accept still means "play again".
+	if state == State.OVER:
+		var step_by := 0
+		if event.is_action_pressed("ui_left"):
+			step_by = -1
+		elif event.is_action_pressed("ui_right"):
+			step_by = 1
+		if step_by != 0:
+			set_level(level + step_by)
+			get_viewport().set_input_as_handled()
+			return
 	# Android sends touches as mouse clicks too, so this covers both.
 	var tapped: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
 	if not tapped and not event.is_action_pressed("ui_accept"):
@@ -141,7 +164,7 @@ func shoot(x: float, y: float) -> void:
 	var high := clampf((y - 1.0) / (HEIGHT - 1.0), 0.0, 1.0)
 	var corner := clampf(side * 0.85 + high * 0.35, 0.0, 1.0)
 	# Never three saves in a row, so nobody gets too fed up.
-	var saved := not wide and saves_in_a_row < 2 and randf() < lerpf(SAVE_MIDDLE, SAVE_CORNER, corner)
+	var saved := not wide and saves_in_a_row < 2 and randf() < lerpf(setting("save_middle"), setting("save_corner"), corner)
 	saves_in_a_row = saves_in_a_row + 1 if saved else 0
 
 	var dive: Vector2
@@ -242,16 +265,43 @@ func step(dt: float) -> void:
 
 
 func _move_aim() -> Vector2:
-	var speed := AIM_SPEED + goals() * SPEED_UP
-	# The target strays a little past the posts and bar, so it is possible to miss.
+	var speed: float = setting("aim_speed") + goals() * setting("speed_up")
+	var stray: float = setting("stray")
+	# On harder levels the target strays past the posts and bar, so it is possible to miss.
+	# With stray 0 it stays inside the goal once projected onto the goal line.
 	_aim.position = Vector3(
-		pingpong_wave(sweep.x + timer * speed) * (HALF + 0.4),
-		1.75 + pingpong_wave(sweep.y + timer * speed * 1.37) * 1.45,
+		pingpong_wave(sweep.x + timer * speed) * (HALF - 0.4 + stray * 2.0),
+		1.75 + pingpong_wave(sweep.y + timer * speed * 1.37) * (1.25 + stray * 0.5),
 		GOAL_Z + 0.7)
 	# Where the camera sees the target, projected onto the goal line.
 	var eye := _camera.position
 	var depth := (GOAL_Z - eye.z) / (_aim.position.z - eye.z)
 	return Vector2(eye.x + (_aim.position.x - eye.x) * depth, eye.y + (_aim.position.y - eye.y) * depth)
+
+
+## A value from the current difficulty level, e.g. setting("aim_speed").
+func setting(key: String) -> float:
+	return LEVELS[level][key]
+
+
+## Changes difficulty from the next shot on, and remembers it for next time.
+func set_level(index: int) -> void:
+	level = clampi(index, 0, LEVELS.size() - 1)
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "level", level)
+	cfg.save(SETTINGS_PATH)
+	_show_level()
+
+
+func _load_level() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		level = clampi(int(cfg.get_value("game", "level", DEFAULT_LEVEL)), 0, LEVELS.size() - 1)
+
+
+func _show_level() -> void:
+	for i in _level_buttons.size():
+		_level_buttons[i].button_pressed = i == level
 
 
 ## Goes steadily from -1 to 1 and back again.
@@ -362,19 +412,41 @@ shader_type spatial;
 render_mode specular_disabled;
 varying vec3 at;
 void vertex() { at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// Sine-free hash: sin() of large numbers turns blocky on some phone GPUs.
+float hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
 float noise(vec2 p) {
 	vec2 i = floor(p), f = fract(p);
 	f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+// Several octaves, each turned a little, so no square grid shows close to the camera.
+float fbm(vec2 p) {
+	mat2 turn = mat2(vec2(0.8, 0.6), vec2(-0.6, 0.8));
+	float v = 0.0, a = 0.5;
+	for (int i = 0; i < 4; i++) {
+		v += a * noise(p);
+		p = turn * p * 2.03 + vec2(17.1, 9.3);
+		a *= 0.5;
+	}
+	return v / 0.9375;
 }
 float stripe(float d) { return 1.0 - smoothstep(0.05, 0.09, abs(d)); }
 void fragment() {
 	vec2 p = at.xz;
 	float mown = step(0.5, fract(p.y / 5.0));
 	vec3 grass = mix(vec3(0.13, 0.36, 0.08), vec3(0.19, 0.47, 0.11), mown);
-	float blades = noise(p * vec2(22.0, 9.0)) * 0.5 + noise(p * 3.0) * 0.3 + noise(p * 0.6) * 0.2;
-	grass *= 0.72 + blades * 0.56;
+	// Soft patches, plus fine blade grain that fades out with distance instead of shimmering.
+	float patches = fbm(p * 0.45) - 0.5;
+	float clumps = fbm(p * 3.0) - 0.5;
+	vec2 bp = p * vec2(70.0, 24.0);
+	float grain = fbm(bp) - 0.5;
+	float near = 1.0 - smoothstep(0.35, 1.2, length(fwidth(bp)));
+	float blades = 0.5 + clumps * 0.6 + grain * near * 0.9;
+	grass *= 1.0 + patches * 0.35 + clumps * 0.3 + grain * near * 0.45;
 	float x = abs(p.x), z = p.y + 10.0; // z is the distance out from the goal line
 	float paint = stripe(z) ;
 	paint = max(paint, stripe(z - 3.5) * step(x, 6.0));
@@ -705,7 +777,49 @@ func _build_ui() -> void:
 			_draw_star(_over_stars, Vector2(_over_stars.size.x / 2.0 + (i - (scored - 1) / 2.0) * 110, 50), 48, Color("ffd43b")))
 	var again := _label(shade, 50)
 	again.text = "Tap to play again"
-	_band(again, 0.75, 90)
+	_band(again, 0.72, 90)
+	_build_level_picker(shade)
+
+
+## Easy / Medium / Hard, on the end screen so a grown-up can change it between games.
+func _build_level_picker(parent: Control) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 14)
+	_band(row, 0.88, 80)
+	parent.add_child(row)
+	var group := ButtonGroup.new()
+	for i in LEVELS.size():
+		var button := Button.new()
+		button.text = LEVELS[i].name
+		button.toggle_mode = true
+		button.button_group = group
+		button.focus_mode = Control.FOCUS_NONE  # keyboard uses left/right instead, see _unhandled_input
+		button.custom_minimum_size = Vector2(190, 76)
+		button.add_theme_font_size_override("font_size", 38)
+		for colour in ["font_color", "font_hover_color", "font_focus_color"]:
+			button.add_theme_color_override(colour, Color.WHITE)
+		for colour in ["font_pressed_color", "font_hover_pressed_color"]:
+			button.add_theme_color_override(colour, Color("1b3a57"))
+		var off := _pill(Color(1, 1, 1, 0.12))
+		var on := _pill(Color("ffd43b"))
+		for style in ["normal", "hover", "focus"]:
+			button.add_theme_stylebox_override(style, off)
+		for style in ["pressed", "hover_pressed"]:
+			button.add_theme_stylebox_override(style, on)
+		button.pressed.connect(set_level.bind(i))
+		row.add_child(button)
+		_level_buttons.append(button)
+	_show_level()
+
+
+func _pill(fill: Color) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = fill
+	box.border_color = Color("ffd43b")
+	box.set_border_width_all(3)
+	box.set_corner_radius_all(38)
+	return box
 
 
 # --- Sound (made in code, so there are no audio files) ---
