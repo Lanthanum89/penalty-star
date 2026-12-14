@@ -234,6 +234,9 @@ func step(dt: float) -> void:
 			_ball.position.y = maxf(0.38, _ball.position.y - timer * 6.0 * dt)
 			if shot.outcome == "save" and timer < 0.6:
 				_ball.position.z += 4.0 * dt
+			# Once a tap would work, say so, or a young child may just wait.
+			if timer > 0.7 and _hint.text == "":
+				_hint.text = "Tap to see your score!" if results.size() >= SHOTS else "Tap for the next shot!"
 	_animate_crowd()
 	_animate_confetti(dt)
 
@@ -497,16 +500,6 @@ func _build_net() -> void:
 	_add(mesh, Vector3.ZERO, "").material_override = m
 
 
-func _build_crowd() -> void:
-	var shirts := ["ffd43b", "ff8787", "74c0fc", "f8f9fa", "b197fc"]
-	for row in 6:
-		_box(Vector3(40, 0.75, 1), Vector3(0, 0.35 + row * 0.7, -15 - row), "34495e")
-		for col in 44:
-			var at := Vector3(-19 + col * 0.9 + (row % 2) * 0.45, 1.05 + row * 0.7, -15 - row)
-			var fan := _sphere(0.7, at, shirts[(col * 3 + row) % shirts.size()])
-			_fans.append({"node": fan, "y": at.y, "offset": col + row})
-
-
 ## A flat illustrated character standing in the 3D scene.
 func _cutout(height: float, texture: Texture2D, parent: Node3D) -> Sprite3D:
 	var art := Sprite3D.new()
@@ -680,7 +673,7 @@ func _build_ui() -> void:
 	_band(_stars, 0.07, 80)
 	_stars.draw.connect(func() -> void:
 		for i in SHOTS:
-			var centre := Vector2(_stars.size.x / 2.0 + (i - 2) * 82, 40)
+			var centre := Vector2(_stars.size.x / 2.0 + (i - (SHOTS - 1) / 2.0) * 82, 40)
 			if i >= results.size():
 				_stars.draw_circle(centre, 24, Color(1, 1, 1, 0.6))
 			elif results[i] == "goal":
