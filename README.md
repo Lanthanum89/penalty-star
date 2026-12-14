@@ -15,7 +15,7 @@ Open the folder in Godot 4.7. Test with:
 
 ## Make it easier or harder
 
-Pick Easy, Medium or Hard on the end screen. The choice is saved for next time, and new players start on Medium.
+Pick Easy, Medium or Hard on the end screen (or use the left and right arrow keys). The choice is saved for next time, and new players start on Medium.
 
 - **Easy**: slow target that never leaves the goal, and the lion rarely saves.
 - **Medium**: a little faster, the target can just clip the posts, and the lion saves more often.

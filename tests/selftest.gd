@@ -85,12 +85,50 @@ func _run() -> void:
 		game.proceed()
 		check(game.state == game.State.AIM and game.results.is_empty(), "game restarts")
 
+	keyboard_level_change(game)
+
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
 			await screenshots(game, arg.trim_prefix("--shots="))
 
 	print("FAILURES: %d" % failures)
 	quit(1 if failures else 0)
+
+
+func press(game: Node, action: String) -> void:
+	var event := InputEventAction.new()
+	event.action = action
+	event.pressed = true
+	game._unhandled_input(event)
+
+
+## Left/right change level on the end screen; Enter still plays again.
+func keyboard_level_change(game: Node) -> void:
+	# set_level saves the choice, so put any saved settings back afterwards.
+	var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+	game.level = 1
+	game.new_game()
+	for i in 5:
+		game.shoot(0.0, 1.0)
+		advance(game, 2.0)
+		game.proceed()
+	check(game.state == game.State.OVER, "keyboard test reaches the end screen")
+	press(game, "ui_right")
+	check(game.level == 2, "right arrow picks the next level")
+	press(game, "ui_right")
+	check(game.level == 2, "right arrow stops at the hardest level")
+	press(game, "ui_left")
+	press(game, "ui_left")
+	check(game.level == 0, "left arrow picks easier levels")
+	check(game.state == game.State.OVER, "changing level doesn't start a new game")
+	advance(game, 1.5)
+	press(game, "ui_accept")
+	check(game.state == game.State.AIM, "Enter still plays again after changing level")
+	if saved.is_empty():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.SETTINGS_PATH))
+	else:
+		FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_buffer(saved)
+	game.level = game.DEFAULT_LEVEL
 
 
 func shot_to(path: String) -> void:

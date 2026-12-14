@@ -91,6 +91,18 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Keyboard and controller: left/right change level on the end screen.
+	# The level buttons take no focus, so ui_accept still means "play again".
+	if state == State.OVER:
+		var step_by := 0
+		if event.is_action_pressed("ui_left"):
+			step_by = -1
+		elif event.is_action_pressed("ui_right"):
+			step_by = 1
+		if step_by != 0:
+			set_level(level + step_by)
+			get_viewport().set_input_as_handled()
+			return
 	# Android sends touches as mouse clicks too, so this covers both.
 	var tapped: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
 	if not tapped and not event.is_action_pressed("ui_accept"):
@@ -782,7 +794,7 @@ func _build_level_picker(parent: Control) -> void:
 		button.text = LEVELS[i].name
 		button.toggle_mode = true
 		button.button_group = group
-		button.focus_mode = Control.FOCUS_NONE
+		button.focus_mode = Control.FOCUS_NONE  # keyboard uses left/right instead, see _unhandled_input
 		button.custom_minimum_size = Vector2(190, 76)
 		button.add_theme_font_size_override("font_size", 38)
 		for colour in ["font_color", "font_hover_color", "font_focus_color"]:
