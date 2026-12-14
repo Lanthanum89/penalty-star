@@ -15,7 +15,13 @@ Open the folder in Godot 4.7. Test with:
 
 ## Make it easier or harder
 
-Change `AIM_SPEED`, `SPEED_UP`, `SAVE_MIDDLE` and `SAVE_CORNER` at the top of `main.gd`. Lower is easier.
+Pick Easy, Medium or Hard on the end screen. The choice is saved for next time, and new players start on Medium.
+
+- **Easy**: slow target that never leaves the goal, and the lion rarely saves.
+- **Medium**: a little faster, the target can just clip the posts, and the lion saves more often.
+- **Hard**: the original game.
+
+To tune a level, change its numbers in `LEVELS` at the top of `main.gd`. Lower is easier.
 
 ## Build
 
