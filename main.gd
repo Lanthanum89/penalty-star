@@ -39,6 +39,8 @@ const LION_ART := {
 	"happy": preload("res://assets/lion_happy.png"),
 	"oh": preload("res://assets/lion_oh.png"),
 }
+const CUE_TIP := Vector2(36, 24)  # where the fingertip is in the tap cue
+const CUE_SCALE := 0.9
 const CONFETTI_COLOURS := ["ffd43b", "ff6b6b", "4dabf7", "ffffff", "cc5de8"]
 
 enum State { AIM, FLYING, RESULT, OVER }
@@ -67,6 +69,9 @@ var _sounds := {}
 var _stars: Control
 var _message: Label
 var _hint: Label
+var _again: Label
+var _tap_cue: Control     # a tapping hand, shown whenever a tap would do something
+var _cue_time := 0.0
 var _over: Control
 var _verdict: Label
 var _score: Label
@@ -277,8 +282,46 @@ func step(dt: float) -> void:
 				_hint.text = "Tap to see your score!" if results.size() >= SHOTS else "Tap for the next shot!"
 		State.OVER:
 			_step_hold(dt)
+	_update_tap_cue(dt)
 	_animate_crowd()
 	_animate_confetti(dt)
+
+
+## True whenever a tap would do something: shoot, go on to the next shot or score,
+## or play again. Matches the checks in kick() and proceed().
+func tap_works() -> bool:
+	match state:
+		State.AIM:
+			return timer >= 0.35
+		State.RESULT:
+			return timer > 0.7
+		State.OVER:
+			return timer > 1.0
+	return false
+
+
+func _update_tap_cue(dt: float) -> void:
+	if not tap_works():
+		_tap_cue.hide()
+		_cue_time = 0.0
+		return
+	_cue_time += dt
+	_place_tap_cue()
+	_tap_cue.show()
+	_tap_cue.queue_redraw()
+
+
+## Beside the words if there's room, otherwise just under them.
+func _place_tap_cue() -> void:
+	var label := _again if state == State.OVER else _hint
+	var font_size := label.get_theme_font_size("font_size")
+	var half := label.get_theme_font("font").get_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x / 2.0
+	var rect := label.get_global_rect()
+	# Fingertip level with the top half of the words, so the hand clears the level row below.
+	var tip := rect.get_center() + Vector2(half + 36, -font_size * 0.3)
+	if tip.x + 60 > rect.end.x:
+		tip = rect.get_center() + Vector2(0, font_size * 0.6 + 26)
+	_tap_cue.position = tip - CUE_TIP
 
 
 func _move_aim() -> Vector2:
@@ -899,11 +942,47 @@ func _build_ui() -> void:
 		var scored := goals()
 		for i in scored:
 			_draw_star(_over_stars, Vector2(_over_stars.size.x / 2.0 + (i - (scored - 1) / 2.0) * 110, 50), 48, Color("ffd43b")))
-	var again := _label(shade, 50)
-	again.text = "Tap to play again"
-	_band(again, 0.72, 90)
+	_again = _label(shade, 50)
+	_again.text = "Tap to play again"
+	_band(_again, 0.72, 90)
 	_build_level_picker(shade)
 	_build_sound_button(shade)
+
+	# Added last so it shows over the end screen too.
+	_tap_cue = _canvas(layer)
+	_tap_cue.size = Vector2(100, 110)
+	_tap_cue.hide()
+	_tap_cue.draw.connect(_draw_tap_cue)
+
+
+## A hand that taps, with a ring spreading out from the fingertip. Drawn in code.
+func _draw_tap_cue() -> void:
+	_tap_cue.draw_set_transform(CUE_TIP * (1.0 - CUE_SCALE), 0.0, Vector2.ONE * CUE_SCALE)
+	var p := fmod(_cue_time, 1.2) / 1.2
+	var ring := clampf((p - 0.12) / 0.7, 0.0, 1.0)
+	if ring > 0.0 and ring < 1.0:
+		var r := 12.0 + ring * 34.0
+		_tap_cue.draw_arc(CUE_TIP, r, 0, TAU, 40, Color(0.11, 0.23, 0.34, (1.0 - ring) * 0.8), 10.0, true)
+		_tap_cue.draw_arc(CUE_TIP, r, 0, TAU, 40, Color(1.0, 0.83, 0.23, 1.0 - ring), 6.0, true)
+	var press := Vector2(0, sin(p / 0.25 * PI) * 8.0 if p < 0.25 else 0.0)
+	# A pointing finger, three folded fingers, a palm and a thumb, as rounded sticks.
+	var parts := [
+		[Vector2(36, 30), Vector2(36, 64), 9.0],
+		[Vector2(47, 58), Vector2(47, 68), 8.0],
+		[Vector2(57, 60), Vector2(57, 70), 8.0],
+		[Vector2(66, 64), Vector2(66, 74), 8.0],
+		[Vector2(44, 82), Vector2(54, 84), 20.0],
+		[Vector2(27, 80), Vector2(18, 66), 8.0],
+	]
+	for pass_colour in [Color("1b3a57"), Color.WHITE]:
+		var grow := 3.5 if pass_colour != Color.WHITE else 0.0
+		for part in parts:
+			var a: Vector2 = part[0] + press
+			var b: Vector2 = part[1] + press
+			var r: float = part[2] + grow
+			_tap_cue.draw_line(a, b, pass_colour, r * 2.0)
+			_tap_cue.draw_circle(a, r, pass_colour)
+			_tap_cue.draw_circle(b, r, pass_colour)
 
 
 ## Easy / Medium / Hard, on the end screen so a grown-up can change it between games.

@@ -94,6 +94,7 @@ func _run() -> void:
 	sound_setting(game)
 	await sound_button(game)
 	muted_is_silent(game)
+	await tap_cue(game)
 
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -227,6 +228,47 @@ func sound_button(game: Node) -> void:
 	touch(game, speaker, false)
 	check(game.sound_on, "holding it again turns sound back on")
 	restore_settings(game, saved)
+
+
+## The tap cue shows exactly when a tap would do something. At many moments in each
+## state, note whether the cue shows, then really tap and see if anything happened.
+func tap_cue(game: Node) -> void:
+	var setups := {
+		"aiming": func() -> void: game.new_game(),
+		"after a shot": func() -> void:
+			game.new_game()
+			game.shoot(0.0, 1.0)
+			advance(game, 1.1),  # the ball has landed: RUN_UP + FLIGHT is 1.05 seconds
+		"after the last shot": func() -> void:
+			game.new_game()
+			for i in game.SHOTS:
+				game.shoot(0.0, 1.0)
+				advance(game, 1.1)
+				if i < game.SHOTS - 1:
+					advance(game, 1.0)
+					game.proceed()
+			,
+		"on the end screen": func() -> void:
+			reach_end_screen(game)
+			game.timer = 0.0,
+	}
+	var empty: Vector2 = root.get_visible_rect().size * Vector2(0.5, 0.62)
+	for name in setups:
+		var seen := {true: 0, false: 0}
+		for wait in [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.65, 0.75, 0.8, 0.9, 0.95, 1.05, 1.1, 1.5, 3.0]:
+			setups[name].call()
+			var start_state: int = game.state
+			var start_results: int = game.results.size()
+			advance(game, wait)
+			game.step(0.0)  # update the cue without moving time on
+			var shown: bool = game._tap_cue.visible
+			touch(game, empty, true)
+			touch(game, empty, false)
+			var worked: bool = game.state != start_state or game.results.size() != start_results
+			check(shown == worked, "%s, %.2f s in: cue %s, tap %s" % [name, wait, "shows" if shown else "hidden", "works" if worked else "does nothing"])
+			seen[shown] += 1
+		check(seen[true] > 0 and seen[false] > 0, "%s: the cue is both hidden and shown at some point" % name)
+	game.new_game()
 
 
 ## With sound off, _play() makes no sound.
@@ -366,6 +408,7 @@ func screenshots(game: Node, dir: String) -> void:
 		advance(game, 1.2)
 		await shot_to("%s/%s-result.png" % [dir, tag])
 		advance(game, 1.0)
+		await shot_to("%s/%s-result-tap.png" % [dir, tag])
 		for i in 4:
 			game.proceed()
 			advance(game, 0.5)
@@ -374,6 +417,8 @@ func screenshots(game: Node, dir: String) -> void:
 		game.proceed()
 		check(game.state == game.State.OVER, "screenshot run reaches the end screen")
 		await shot_to("%s/%s-over.png" % [dir, tag])
+		advance(game, 1.2)
+		await shot_to("%s/%s-over-tap.png" % [dir, tag])
 		# The sound button half held, then turned off. Put the saved settings back afterwards.
 		var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
 		var speaker: Vector2 = game._sound_button.get_global_rect().get_center()
