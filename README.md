@@ -31,6 +31,8 @@ To refresh the README screenshots, run the same test without `--headless` and co
 
 Hold Easy, Medium or Hard on the end screen for a second and a half to change level (or use the left and right arrow keys). A short tap on one plays again, like a tap anywhere else, so a child can't change it by accident. The choice is saved for next time, and new players start on Medium.
 
+The speaker in the top corner of the end screen turns sound off and on. It also needs a hold, and is saved with the level.
+
 - **Easy**: slow target that never leaves the goal, and the lion rarely saves.
 - **Medium**: a little faster, the target can just clip the posts, and the lion saves more often.
 - **Hard**: the original game.
