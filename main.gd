@@ -302,7 +302,9 @@ func set_level(index: int) -> void:
 	level = clampi(index, 0, LEVELS.size() - 1)
 	var cfg := ConfigFile.new()
 	cfg.set_value("game", "level", level)
-	cfg.save(SETTINGS_PATH)
+	var err := cfg.save(SETTINGS_PATH)
+	if err != OK:
+		push_warning("Couldn't save the level to %s: %s" % [SETTINGS_PATH, error_string(err)])
 	_show_level()
 
 
