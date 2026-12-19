@@ -89,6 +89,7 @@ func _run() -> void:
 		check(game.state == game.State.AIM and game.results.is_empty(), "game restarts")
 
 	keyboard_level_change(game)
+	await hold_to_change(game)
 	bad_settings(game)
 
 	for arg in OS.get_cmdline_user_args():
@@ -164,6 +165,75 @@ func keyboard_level_change(game: Node) -> void:
 	advance(game, 1.5)
 	press(game, "ui_accept")
 	check(game.state == game.State.AIM, "Enter still plays again after changing level")
+	if saved.is_empty():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.SETTINGS_PATH))
+	else:
+		FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_buffer(saved)
+	game.level = game.DEFAULT_LEVEL
+
+
+func touch(game: Node, at: Vector2, down: bool) -> void:
+	var event := InputEventMouseButton.new()
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.pressed = down
+	event.position = at
+	game._unhandled_input(event)
+
+
+func slide(game: Node, at: Vector2) -> void:
+	var event := InputEventMouseMotion.new()
+	event.position = at
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT
+	game._unhandled_input(event)
+
+
+func reach_end_screen(game: Node) -> void:
+	game.new_game()
+	for i in 5:
+		game.shoot(0.0, 1.0)
+		advance(game, 2.0)
+		game.proceed()
+	advance(game, 1.5)  # past the pause before a tap can play again
+
+
+## A short tap on a level button plays again; only holding one changes the level.
+func hold_to_change(game: Node) -> void:
+	var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+	game.level = 1
+	reach_end_screen(game)
+	await process_frame  # lay out the end screen
+	var easy: Vector2 = game._level_buttons[0].get_global_rect().get_center()
+	var hard: Vector2 = game._level_buttons[2].get_global_rect().get_center()
+	check(game._level_at(easy) == 0 and game._level_at(hard) == 2, "level buttons are where taps land")
+
+	touch(game, hard, true)
+	advance(game, 0.3)
+	touch(game, hard, false)
+	check(game.level == 1, "a short tap on a level button leaves the level alone")
+	check(game.state == game.State.AIM, "a short tap on a level button plays again")
+
+	reach_end_screen(game)
+	touch(game, easy, true)
+	advance(game, game.HOLD_TIME - 0.2)
+	check(game.level == 1, "the level waits for the whole hold")
+	advance(game, 0.3)
+	check(game.level == 0, "holding a level button changes the level")
+	check(game.state == game.State.OVER, "changing level doesn't start a new game")
+	advance(game, 2.0)
+	touch(game, easy, false)
+	check(game.state == game.State.OVER, "letting go after a hold doesn't play again")
+	touch(game, Vector2(5, 5), true)
+	check(game.state == game.State.AIM, "a tap elsewhere still plays again after a hold")
+
+	reach_end_screen(game)
+	touch(game, hard, true)
+	advance(game, 0.5)
+	slide(game, Vector2(5, 5))
+	advance(game, game.HOLD_TIME + 0.5)
+	check(game.level == 0, "sliding off a level button stops the hold")
+	touch(game, Vector2(5, 5), false)
+	check(game.state == game.State.AIM, "letting go after sliding off plays again")
+
 	if saved.is_empty():
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.SETTINGS_PATH))
 	else:

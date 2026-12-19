@@ -14,6 +14,9 @@ const LEVELS := [
 	{"name": "Hard", "aim_speed": 1.7, "speed_up": 0.2, "save_middle": 0.9, "save_corner": 0.2, "stray": 0.4},
 ]
 const DEFAULT_LEVEL := 1
+## Seconds a finger must stay on a level button to change the level.
+## A shorter tap plays again, so a child can't change it by accident.
+const HOLD_TIME := 1.5
 const SETTINGS_PATH := "user://settings.cfg"
 
 const HALF := 3.5     # half the goal width
@@ -69,6 +72,10 @@ var _verdict: Label
 var _score: Label
 var _over_stars: Control
 var _level_buttons: Array[Button] = []
+var _hold_fills: Array[Control] = []
+var _hold_on := -1        # level button the finger went down on, or -1
+var _held := 0.0          # seconds held so far; -1 once the finger slides off
+var _hold_changed := false
 var _player: AudioStreamPlayer
 
 
@@ -104,6 +111,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 	# Android sends touches as mouse clicks too, so this covers both.
+	if _level_hold_input(event):
+		get_viewport().set_input_as_handled()
+		return
 	var tapped: bool = event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT
 	if not tapped and not event.is_action_pressed("ui_accept"):
 		return
@@ -221,6 +231,7 @@ func _game_over() -> void:
 	_score.text = "You scored %d" % scored
 	_message.text = ""
 	_hint.text = ""
+	_end_hold()
 	_over.show()
 	_over_stars.queue_redraw()
 	_play("goal")
@@ -260,6 +271,8 @@ func step(dt: float) -> void:
 			# Once a tap would work, say so, or a young child may just wait.
 			if timer > 0.7 and _hint.text == "":
 				_hint.text = "Tap to see your score!" if results.size() >= SHOTS else "Tap for the next shot!"
+		State.OVER:
+			_step_hold(dt)
 	_animate_crowd()
 	_animate_confetti(dt)
 
@@ -303,6 +316,68 @@ func _load_level() -> void:
 		level = clampi(int(saved), 0, LEVELS.size() - 1)
 	else:
 		level = DEFAULT_LEVEL
+
+
+## Holding a level button changes the level; a short tap on one plays again,
+## like a tap anywhere else. Returns true if it used the event.
+func _level_hold_input(event: InputEvent) -> bool:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			var i := _level_at(event.position) if state == State.OVER else -1
+			if i < 0:
+				return false
+			_hold_on = i
+			_held = 0.0
+			_hold_changed = false
+			return true
+		if _hold_on < 0:
+			return false
+		var changed := _hold_changed
+		_end_hold()
+		if not changed:
+			proceed()
+		return true
+	if event is InputEventMouseMotion and _hold_on >= 0 and _held >= 0.0 and not _hold_changed:
+		if _level_at(event.position) != _hold_on:
+			_held = -1.0  # slid off: stop filling, and letting go plays again
+			_hold_text(_hold_on, false)
+			_hold_fills[_hold_on].queue_redraw()
+	return false
+
+
+func _step_hold(dt: float) -> void:
+	if _hold_on < 0 or _held < 0.0 or _hold_changed:
+		return
+	_held += dt
+	_hold_fills[_hold_on].queue_redraw()
+	_hold_text(_hold_on, true)
+	if _held >= HOLD_TIME:
+		_hold_changed = true
+		_hold_text(_hold_on, false)
+		set_level(_hold_on)
+		_play("kick")
+
+
+func _end_hold() -> void:
+	if _hold_on >= 0:
+		_hold_fills[_hold_on].queue_redraw()
+		_hold_text(_hold_on, false)
+	_hold_on = -1
+	_held = 0.0
+	_hold_changed = false
+
+
+## While a level button fills, its white letters get a dark outline so they read on yellow too.
+func _hold_text(i: int, on: bool) -> void:
+	_level_buttons[i].add_theme_constant_override("outline_size", 8 if on else 0)
+
+
+## Which level button is under a screen position, or -1.
+func _level_at(at: Vector2) -> int:
+	for i in _level_buttons.size():
+		if _level_buttons[i].is_visible_in_tree() and _level_buttons[i].get_global_rect().has_point(at):
+			return i
+	return -1
 
 
 func _show_level() -> void:
@@ -788,12 +863,21 @@ func _build_ui() -> void:
 
 
 ## Easy / Medium / Hard, on the end screen so a grown-up can change it between games.
+## The buttons only show the level: holding one changes it (see _level_hold_input).
 func _build_level_picker(parent: Control) -> void:
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 14)
 	_band(row, 0.88, 80)
 	parent.add_child(row)
+	var note := _label(parent, 26, Color(1, 1, 1, 0.75))
+	note.text = "Hold to change"
+	note.anchor_right = 1.0
+	note.anchor_top = 0.88
+	note.anchor_bottom = 0.88
+	note.offset_top = 40
+	note.offset_bottom = 72
 	var group := ButtonGroup.new()
 	for i in LEVELS.size():
 		var button := Button.new()
@@ -803,6 +887,7 @@ func _build_level_picker(parent: Control) -> void:
 		button.focus_mode = Control.FOCUS_NONE  # keyboard uses left/right instead, see _unhandled_input
 		button.custom_minimum_size = Vector2(190, 76)
 		button.add_theme_font_size_override("font_size", 38)
+		button.add_theme_color_override("font_outline_color", Color("1b3a57"))
 		for colour in ["font_color", "font_hover_color", "font_focus_color"]:
 			button.add_theme_color_override(colour, Color.WHITE)
 		for colour in ["font_pressed_color", "font_hover_pressed_color"]:
@@ -813,7 +898,19 @@ func _build_level_picker(parent: Control) -> void:
 			button.add_theme_stylebox_override(style, off)
 		for style in ["pressed", "hover_pressed"]:
 			button.add_theme_stylebox_override(style, on)
-		button.pressed.connect(set_level.bind(i))
+		button.mouse_filter = Control.MOUSE_FILTER_IGNORE  # taps go to _unhandled_input
+		# While held, the pill fills with yellow from the left.
+		var fill := Control.new()
+		fill.show_behind_parent = true
+		fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		fill.set_anchors_preset(Control.PRESET_FULL_RECT)
+		var full := _pill(Color("ffd43b"))
+		fill.draw.connect(func() -> void:
+			if _hold_on == i and _held > 0.0 and not _hold_changed:
+				var w := maxf(fill.size.x * minf(_held / HOLD_TIME, 1.0), fill.size.y)
+				full.draw(fill.get_canvas_item(), Rect2(0, 0, w, fill.size.y)))
+		button.add_child(fill)
+		_hold_fills.append(fill)
 		row.add_child(button)
 		_level_buttons.append(button)
 	_show_level()

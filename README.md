@@ -29,7 +29,7 @@ To refresh the README screenshots, run the same test without `--headless` and co
 
 ## Make it easier or harder
 
-Pick Easy, Medium or Hard on the end screen (or use the left and right arrow keys). The choice is saved for next time, and new players start on Medium.
+Hold Easy, Medium or Hard on the end screen for a second and a half to change level (or use the left and right arrow keys). A short tap on one plays again, like a tap anywhere else, so a child can't change it by accident. The choice is saved for next time, and new players start on Medium.
 
 - **Easy**: slow target that never leaves the goal, and the lion rarely saves.
 - **Medium**: a little faster, the target can just clip the posts, and the lion saves more often.
