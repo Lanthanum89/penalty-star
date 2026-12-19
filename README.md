@@ -14,7 +14,7 @@ A penalty game for young children, made with Godot 4.7. A target sweeps across t
 
 ## Play
 
-- Android: no APK is built by default (see Build).
+- Android: download the latest APK from [Releases](https://github.com/Lanthanum89/penalty-star/releases/latest). New APKs are only built on request (see Build).
 - Web: the GitHub Pages site (installable as a PWA).
 
 ## Develop
