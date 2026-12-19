@@ -76,11 +76,15 @@ var _hold_fills: Array[Control] = []
 var _hold_on := -1        # level button the finger went down on, or -1
 var _held := 0.0          # seconds held so far; -1 once the finger slides off
 var _hold_changed := false
+var _sound_hold := -1     # hold index of the sound button, after the level buttons
+var _sound_button: Control
+var sound_on := true
 var _player: AudioStreamPlayer
 
 
 func _ready() -> void:
 	_load_level()
+	_load_sound()
 	_build_world()
 	_build_keeper()
 	_build_player()
@@ -300,12 +304,26 @@ func setting(key: String) -> float:
 ## Changes difficulty from the next shot on, and remembers it for next time.
 func set_level(index: int) -> void:
 	level = clampi(index, 0, LEVELS.size() - 1)
+	_save_settings()
+	_show_level()
+
+
+## Turns sound on or off, and remembers it for next time.
+func set_sound(on: bool) -> void:
+	sound_on = on
+	if not on:
+		_player.stop()
+	_save_settings()
+	_sound_button.queue_redraw()
+
+
+func _save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("game", "level", level)
+	cfg.set_value("game", "sound", sound_on)
 	var err := cfg.save(SETTINGS_PATH)
 	if err != OK:
-		push_warning("Couldn't save the level to %s: %s" % [SETTINGS_PATH, error_string(err)])
-	_show_level()
+		push_warning("Couldn't save settings to %s: %s" % [SETTINGS_PATH, error_string(err)])
 
 
 func _load_level() -> void:
@@ -320,12 +338,22 @@ func _load_level() -> void:
 		level = DEFAULT_LEVEL
 
 
-## Holding a level button changes the level; a short tap on one plays again,
-## like a tap anywhere else. Returns true if it used the event.
+func _load_sound() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	# Only trust true or false: anything else (a damaged or hand-edited file) means sound on.
+	var saved: Variant = cfg.get_value("game", "sound", true)
+	sound_on = saved if saved is bool else true
+
+
+## Holding a level button changes the level, and holding the sound button turns
+## sound on or off. A short tap on either plays again, like a tap anywhere else.
+## Returns true if it used the event.
 func _level_hold_input(event: InputEvent) -> bool:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
-			var i := _level_at(event.position) if state == State.OVER else -1
+			var i := _hold_at(event.position) if state == State.OVER else -1
 			if i < 0:
 				return false
 			_hold_on = i
@@ -340,7 +368,7 @@ func _level_hold_input(event: InputEvent) -> bool:
 			proceed()
 		return true
 	if event is InputEventMouseMotion and _hold_on >= 0 and _held >= 0.0 and not _hold_changed:
-		if _level_at(event.position) != _hold_on:
+		if _hold_at(event.position) != _hold_on:
 			_held = -1.0  # slid off: stop filling, and letting go plays again
 			_hold_text(_hold_on, false)
 			_hold_fills[_hold_on].queue_redraw()
@@ -356,8 +384,11 @@ func _step_hold(dt: float) -> void:
 	if _held >= HOLD_TIME:
 		_hold_changed = true
 		_hold_text(_hold_on, false)
-		set_level(_hold_on)
-		_play("kick")
+		if _hold_on == _sound_hold:
+			set_sound(not sound_on)
+		else:
+			set_level(_hold_on)
+		_play("kick")  # silent when sound has just been turned off
 
 
 func _end_hold() -> void:
@@ -371,6 +402,8 @@ func _end_hold() -> void:
 
 ## While a level button fills, its white letters get a dark outline so they read on yellow too.
 func _hold_text(i: int, on: bool) -> void:
+	if i >= _level_buttons.size():
+		return  # the sound button has no words
 	_level_buttons[i].add_theme_constant_override("outline_size", 8 if on else 0)
 
 
@@ -380,6 +413,14 @@ func _level_at(at: Vector2) -> int:
 		if _level_buttons[i].is_visible_in_tree() and _level_buttons[i].get_global_rect().has_point(at):
 			return i
 	return -1
+
+
+## Which level button or the sound button is under a screen position, or -1.
+func _hold_at(at: Vector2) -> int:
+	var i := _level_at(at)
+	if i < 0 and _sound_button.is_visible_in_tree() and _sound_button.get_global_rect().has_point(at):
+		i = _sound_hold
+	return i
 
 
 func _show_level() -> void:
@@ -862,6 +903,7 @@ func _build_ui() -> void:
 	again.text = "Tap to play again"
 	_band(again, 0.72, 90)
 	_build_level_picker(shade)
+	_build_sound_button(shade)
 
 
 ## Easy / Medium / Hard, on the end screen so a grown-up can change it between games.
@@ -918,6 +960,58 @@ func _build_level_picker(parent: Control) -> void:
 	_show_level()
 
 
+## A small speaker in the top corner of the end screen, away from where a child taps
+## to play again. Like the level buttons, it only changes when held.
+func _build_sound_button(parent: Control) -> void:
+	var button := Control.new()
+	button.mouse_filter = Control.MOUSE_FILTER_IGNORE  # taps go to _unhandled_input
+	button.anchor_left = 1.0
+	button.anchor_right = 1.0
+	button.offset_left = -96
+	button.offset_right = -20
+	button.offset_top = 20
+	button.offset_bottom = 96
+	button.draw.connect(func() -> void:
+		var centre := button.size / 2.0
+		var radius := minf(centre.x, centre.y)
+		button.draw_circle(centre, radius, Color(1, 1, 1, 0.12))
+		# While held, it fills with yellow like a clock hand going round.
+		if _hold_on == _sound_hold and _held > 0.0 and not _hold_changed:
+			var points := PackedVector2Array([centre])
+			var turn := TAU * minf(_held / HOLD_TIME, 1.0)
+			for k in 41:
+				var a := -PI / 2.0 + turn * k / 40.0
+				points.append(centre + Vector2(cos(a), sin(a)) * radius)
+			if turn > 0.05:
+				button.draw_colored_polygon(points, Color("ffd43b"))
+		button.draw_arc(centre, radius - 1.5, 0, TAU, 48, Color("ffd43b"), 3, true)
+		_draw_speaker(button, centre + Vector2(-6, 0), sound_on))
+	parent.add_child(button)
+	_sound_button = button
+	_sound_hold = _hold_fills.size()
+	_hold_fills.append(button)
+
+
+## A speaker with sound waves, or crossed out when sound is off.
+func _draw_speaker(on: Control, at: Vector2, loud: bool) -> void:
+	var dark := Color("1b3a57")
+	var body := PackedVector2Array()
+	for p in [Vector2(-16, -8), Vector2(-5, -8), Vector2(8, -20), Vector2(8, 20), Vector2(-5, 8), Vector2(-16, 8)]:
+		body.append(at + p)
+	on.draw_colored_polygon(body, Color.WHITE)
+	body.append(body[0])
+	on.draw_polyline(body, dark, 3.0, true)
+	if loud:
+		for r in [11.0, 20.0]:
+			on.draw_arc(at + Vector2(10, 0), r, -0.8, 0.8, 12, dark, 8.0, true)
+			on.draw_arc(at + Vector2(10, 0), r, -0.8, 0.8, 12, Color.WHITE, 4.0, true)
+	else:
+		for d in [Vector2(9, 9), Vector2(9, -9)]:
+			on.draw_line(at + Vector2(23, 0) - d, at + Vector2(23, 0) + d, dark, 9.0, true)
+		for d in [Vector2(9, 9), Vector2(9, -9)]:
+			on.draw_line(at + Vector2(23, 0) - d, at + Vector2(23, 0) + d, Color.WHITE, 5.0, true)
+
+
 func _pill(fill: Color) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()
 	box.bg_color = fill
@@ -963,5 +1057,7 @@ func _build_sounds() -> void:
 
 
 func _play(sound: String) -> void:
+	if not sound_on:
+		return
 	_player.stream = _sounds[sound]
 	_player.play()

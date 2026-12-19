@@ -91,6 +91,9 @@ func _run() -> void:
 	keyboard_level_change(game)
 	await hold_to_change(game)
 	bad_settings(game)
+	sound_setting(game)
+	await sound_button(game)
+	muted_is_silent(game)
 
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -134,6 +137,109 @@ func bad_settings(game: Node) -> void:
 	else:
 		FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_buffer(saved)
 	game.level = game.DEFAULT_LEVEL
+
+
+func restore_settings(game: Node, saved: PackedByteArray) -> void:
+	if saved.is_empty():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.SETTINGS_PATH))
+	else:
+		FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_buffer(saved)
+	game.level = game.DEFAULT_LEVEL
+	game.sound_on = true
+	game._show_level()
+	game._sound_button.queue_redraw()
+
+
+## Sound on or off is saved alongside the level, and a damaged value means sound on.
+func sound_setting(game: Node) -> void:
+	var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+	game.set_sound(false)
+	game.sound_on = true
+	game._load_sound()
+	check(not game.sound_on, "sound off is saved and loads again")
+	game.set_level(2)
+	game.sound_on = true
+	game._load_sound()
+	check(not game.sound_on, "changing level keeps sound off")
+	game.set_sound(true)
+	game.sound_on = false
+	game.level = 0
+	game._load_sound()
+	game._load_level()
+	check(game.sound_on, "sound on is saved and loads again")
+	check(game.level == 2, "changing sound keeps the level")
+
+	for value in ["rubbish", "false", 0, 1, 2.5, [false], null]:
+		var cfg := ConfigFile.new()
+		cfg.set_value("game", "level", 1)
+		cfg.set_value("game", "sound", value)
+		cfg.save(game.SETTINGS_PATH)
+		game.sound_on = false
+		game._load_sound()
+		check(game.sound_on, "saved sound %s loads as sound on" % [value])
+	var cfg := ConfigFile.new()
+	cfg.set_value("game", "level", 1)
+	cfg.save(game.SETTINGS_PATH)
+	game.sound_on = false
+	game._load_sound()
+	check(game.sound_on, "a settings file from before the sound button loads as sound on")
+	FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_string("not a settings file [[[")
+	game.sound_on = true
+	game._load_sound()
+	check(game.sound_on, "an unreadable settings file leaves sound on")
+	restore_settings(game, saved)
+
+
+## Holding the sound button turns sound off and on; a short tap on it, or on an
+## empty part of the end screen, plays again.
+func sound_button(game: Node) -> void:
+	var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+	reach_end_screen(game)
+	await process_frame  # lay out the end screen
+	var speaker: Vector2 = game._sound_button.get_global_rect().get_center()
+	check(game._hold_at(speaker) == game._sound_hold, "the sound button is where taps land")
+	for i in game._level_buttons.size():
+		check(not game._level_buttons[i].get_global_rect().intersects(game._sound_button.get_global_rect()), "the sound button is clear of the level buttons")
+
+	var empty: Vector2 = root.get_visible_rect().size * Vector2(0.5, 0.62)
+	check(game._hold_at(empty) == -1, "the middle of the end screen is empty")
+	touch(game, empty, true)
+	touch(game, empty, false)
+	check(game.state == game.State.AIM, "a short tap on the empty end screen plays again")
+
+	reach_end_screen(game)
+	touch(game, speaker, true)
+	advance(game, 0.3)
+	touch(game, speaker, false)
+	check(game.sound_on, "a short tap on the sound button leaves sound on")
+	check(game.state == game.State.AIM, "a short tap on the sound button plays again")
+
+	reach_end_screen(game)
+	touch(game, speaker, true)
+	advance(game, game.HOLD_TIME - 0.2)
+	check(game.sound_on, "sound waits for the whole hold")
+	advance(game, 0.3)
+	check(not game.sound_on, "holding the sound button turns sound off")
+	touch(game, speaker, false)
+	check(game.state == game.State.OVER, "letting go after a hold doesn't play again")
+	touch(game, speaker, true)
+	advance(game, game.HOLD_TIME + 0.1)
+	touch(game, speaker, false)
+	check(game.sound_on, "holding it again turns sound back on")
+	restore_settings(game, saved)
+
+
+## With sound off, _play() makes no sound.
+func muted_is_silent(game: Node) -> void:
+	game._player.stop()
+	game._play("goal")
+	check(game._player.playing, "with sound on, _play() makes a sound (so the next check means something)")
+	game._player.stop()
+	game.sound_on = false
+	game._play("goal")
+	check(not game._player.playing, "with sound off, _play() makes no sound")
+	game.sound_on = true
+	game._player.stop()
 
 
 func press(game: Node, action: String) -> void:
@@ -268,3 +374,13 @@ func screenshots(game: Node, dir: String) -> void:
 		game.proceed()
 		check(game.state == game.State.OVER, "screenshot run reaches the end screen")
 		await shot_to("%s/%s-over.png" % [dir, tag])
+		# The sound button half held, then turned off. Put the saved settings back afterwards.
+		var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+		var speaker: Vector2 = game._sound_button.get_global_rect().get_center()
+		touch(game, speaker, true)
+		advance(game, game.HOLD_TIME / 2.0)
+		await shot_to("%s/%s-over-sound-held.png" % [dir, tag])
+		advance(game, game.HOLD_TIME)
+		touch(game, speaker, false)
+		await shot_to("%s/%s-over-sound-off.png" % [dir, tag])
+		restore_settings(game, saved)
