@@ -2,6 +2,16 @@
 
 A penalty game for young children, made with Godot 4.7. A target sweeps across the goal: tap to shoot where it is. Corners are harder to save.
 
+<p align="center">
+  <img src="docs/screenshots/aim.png" width="240" alt="Aiming: the target sweeps across the goal while the lion keeper waits">
+  <img src="docs/screenshots/goal.png" width="240" alt="A goal: the lion dives the wrong way and confetti flies">
+  <img src="docs/screenshots/end.png" width="240" alt="End screen: score out of five stars, with Easy, Medium and Hard buttons">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/landscape.png" width="736" alt="The game in a landscape window">
+</p>
+
 ## Play
 
 - Android: no APK is built by default (see Build).
@@ -12,6 +22,10 @@ A penalty game for young children, made with Godot 4.7. A target sweeps across t
 Open the folder in Godot 4.7. Test with:
 
     godot --headless -s tests/selftest.gd
+
+To refresh the README screenshots, run the same test without `--headless` and copy the ones you want from the output folder into `docs/screenshots`:
+
+    godot -s tests/selftest.gd -- --shots=/tmp/shots
 
 ## Make it easier or harder
 
