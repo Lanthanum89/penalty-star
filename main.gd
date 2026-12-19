@@ -295,8 +295,14 @@ func set_level(index: int) -> void:
 
 func _load_level() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK:
-		level = clampi(int(cfg.get_value("game", "level", DEFAULT_LEVEL)), 0, LEVELS.size() - 1)
+	if cfg.load(SETTINGS_PATH) != OK:
+		return
+	# Only trust a number: anything else (a damaged or hand-edited file) falls back to the default.
+	var saved: Variant = cfg.get_value("game", "level", DEFAULT_LEVEL)
+	if saved is int or saved is float:
+		level = clampi(int(saved), 0, LEVELS.size() - 1)
+	else:
+		level = DEFAULT_LEVEL
 
 
 func _show_level() -> void:

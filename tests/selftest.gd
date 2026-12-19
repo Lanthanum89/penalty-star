@@ -57,6 +57,7 @@ func _run() -> void:
 	check(corner.goal > 260, "hard: corner shots usually score")
 	check(wide.miss == 400, "wide shots miss")
 	check(max_stray(game).x > game.HALF, "hard: the target can go wide")
+	never_three_saves(game)
 
 	game.level = 0  # Easy
 	var easy_middle := rates(game, 0.0, 1.0)
@@ -81,11 +82,14 @@ func _run() -> void:
 			check(game._hint.text != "", "a prompt shows once the next tap would work")
 			game.proceed()
 		check(game.state == game.State.OVER, "game ends after five shots")
+		check(game.results.size() == game.SHOTS, "five results after five shots")
+		check(game._score.text == "You scored %d" % game.results.count("goal"), "end score matches the results")
 		advance(game, 1.5)
 		game.proceed()
 		check(game.state == game.State.AIM and game.results.is_empty(), "game restarts")
 
 	keyboard_level_change(game)
+	bad_settings(game)
 
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--shots="):
@@ -93,6 +97,42 @@ func _run() -> void:
 
 	print("FAILURES: %d" % failures)
 	quit(1 if failures else 0)
+
+
+## Hard saves most middle shots, but never three in a row, so nobody gets too fed up.
+func never_three_saves(game: Node) -> void:
+	game.new_game()
+	var run := 0
+	var longest := 0
+	for i in 600:
+		game.shoot(0.0, 1.0)
+		advance(game, 1.4)
+		run = run + 1 if game.results[-1] == "save" else 0
+		longest = maxi(longest, run)
+	print("hard: longest run of saves in 600 middle shots: ", longest)
+	check(longest == 2, "hard: never three saves in a row (and two can happen)")
+
+
+## A damaged or hand-edited settings file still loads as a real level.
+func bad_settings(game: Node) -> void:
+	var saved := FileAccess.get_file_as_bytes(game.SETTINGS_PATH)
+	var expected := {"rubbish": game.DEFAULT_LEVEL, 99: 2, -5: 0, 1.7: 1, [2]: game.DEFAULT_LEVEL, true: game.DEFAULT_LEVEL}
+	for value in expected:
+		var cfg := ConfigFile.new()
+		cfg.set_value("game", "level", value)
+		cfg.save(game.SETTINGS_PATH)
+		game.level = 0 if expected[value] != 0 else 2  # start somewhere else, so a skipped load shows
+		game._load_level()
+		check(game.level == expected[value], "saved level %s loads as level %d (got %d)" % [value, expected[value], game.level])
+	FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_string("not a settings file [[[")
+	game.level = game.DEFAULT_LEVEL
+	game._load_level()
+	check(game.level == game.DEFAULT_LEVEL, "an unreadable settings file leaves the level alone")
+	if saved.is_empty():
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(game.SETTINGS_PATH))
+	else:
+		FileAccess.open(game.SETTINGS_PATH, FileAccess.WRITE).store_buffer(saved)
+	game.level = game.DEFAULT_LEVEL
 
 
 func press(game: Node, action: String) -> void:
