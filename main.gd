@@ -340,6 +340,7 @@ func _level_hold_input(event: InputEvent) -> bool:
 	if event is InputEventMouseMotion and _hold_on >= 0 and _held >= 0.0 and not _hold_changed:
 		if _level_at(event.position) != _hold_on:
 			_held = -1.0  # slid off: stop filling, and letting go plays again
+			_hold_text(_hold_on, false)
 			_hold_fills[_hold_on].queue_redraw()
 	return false
 
@@ -349,8 +350,10 @@ func _step_hold(dt: float) -> void:
 		return
 	_held += dt
 	_hold_fills[_hold_on].queue_redraw()
+	_hold_text(_hold_on, true)
 	if _held >= HOLD_TIME:
 		_hold_changed = true
+		_hold_text(_hold_on, false)
 		set_level(_hold_on)
 		_play("kick")
 
@@ -358,9 +361,15 @@ func _step_hold(dt: float) -> void:
 func _end_hold() -> void:
 	if _hold_on >= 0:
 		_hold_fills[_hold_on].queue_redraw()
+		_hold_text(_hold_on, false)
 	_hold_on = -1
 	_held = 0.0
 	_hold_changed = false
+
+
+## While a level button fills, its white letters get a dark outline so they read on yellow too.
+func _hold_text(i: int, on: bool) -> void:
+	_level_buttons[i].add_theme_constant_override("outline_size", 8 if on else 0)
 
 
 ## Which level button is under a screen position, or -1.
@@ -878,6 +887,7 @@ func _build_level_picker(parent: Control) -> void:
 		button.focus_mode = Control.FOCUS_NONE  # keyboard uses left/right instead, see _unhandled_input
 		button.custom_minimum_size = Vector2(190, 76)
 		button.add_theme_font_size_override("font_size", 38)
+		button.add_theme_color_override("font_outline_color", Color("1b3a57"))
 		for colour in ["font_color", "font_hover_color", "font_focus_color"]:
 			button.add_theme_color_override(colour, Color.WHITE)
 		for colour in ["font_pressed_color", "font_hover_pressed_color"]:
